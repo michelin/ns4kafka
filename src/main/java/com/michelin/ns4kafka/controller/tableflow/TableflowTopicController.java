@@ -34,7 +34,6 @@ import com.michelin.ns4kafka.service.TableflowTopicService;
 import com.michelin.ns4kafka.service.TopicService;
 import com.michelin.ns4kafka.util.enumation.ApplyStatus;
 import com.michelin.ns4kafka.util.exception.ResourceValidationException;
-import com.michelin.ns4kafka.validation.TableflowTopicValidator;
 import com.michelin.ns4kafka.validation.ValidationResult;
 import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.http.HttpResponse;
@@ -50,7 +49,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Flux;
@@ -112,25 +110,39 @@ public class TableflowTopicController extends NamespacedResourceController {
             @QueryValue(defaultValue = "false") boolean dryrun) {
         Namespace ns = getNamespace(namespace);
 
-        String topic = tableflowTopic.getMetadata().getName();
-        if (!topicService.isNamespaceOwnerOfTopic(namespace, topic)) {
-            return Mono.error(new ResourceValidationException(tableflowTopic, invalidOwner(topic)));
+        List<String> validationErrors = new ArrayList<>();
+        List<String> validationWarnings = new ArrayList<>();
+
+        if (!topicService.isNamespaceOwnerOfTopic(
+                namespace, tableflowTopic.getMetadata().getName())) {
+            validationErrors.add(invalidOwner(tableflowTopic.getMetadata().getName()));
         }
 
-        TableflowTopicSpec validatedExistingSpec = tableflowTopicService
-                .findByName(ns, topic)
-                .map(TableflowTopic::getSpec)
-                .orElse(null);
-        TableflowTopicValidator validator =
-                Objects.requireNonNullElseGet(ns.getSpec().getTableflowTopicValidator(), TableflowTopicValidator::new);
-        ValidationResult specValidation = validator.validate(tableflowTopic, validatedExistingSpec);
-        List<String> validationErrors = new ArrayList<>(specValidation.errors());
-        validationErrors.addAll(tableflowTopicService.validateConfiguration(ns, topic));
-
-        Optional<Topic> existingTopic = topicService.findByName(ns, topic);
+        Optional<Topic> existingTopic =
+                topicService.findByName(ns, tableflowTopic.getMetadata().getName());
         if (existingTopic.isEmpty()) {
-            validationErrors.add(invalidTableflowSourceTopic(topic));
+            validationErrors.add(
+                    invalidTableflowSourceTopic(tableflowTopic.getMetadata().getName()));
         }
+
+        validationErrors.addAll(tableflowTopicService.validateTableflowTopic(tableflowTopic));
+
+        Optional<TableflowTopic> existingTableflowTopic = tableflowTopicService.findByName(
+                ns, tableflowTopic.getMetadata().getName());
+        TableflowTopicSpec existingSpec =
+                existingTableflowTopic.map(TableflowTopic::getSpec).orElse(null);
+
+        if (ns.getSpec().getTableflowTopicValidator() != null) {
+            ValidationResult validationResult =
+                    ns.getSpec().getTableflowTopicValidator().validate(tableflowTopic, existingSpec);
+            validationErrors.addAll(validationResult.errors());
+            validationWarnings.addAll(validationResult.warnings());
+        }
+
+        existingTableflowTopic.ifPresent(existing ->
+                validationErrors.addAll(tableflowTopicService.validateTableflowTopicUpdate(existing, tableflowTopic)));
+        validationErrors.addAll(tableflowTopicService.validateConfiguration(
+                ns, tableflowTopic.getMetadata().getName()));
 
         if (!validationErrors.isEmpty()) {
             return Mono.error(new ResourceValidationException(tableflowTopic, validationErrors));
@@ -145,20 +157,9 @@ public class TableflowTopicController extends NamespacedResourceController {
                         throw new ResourceValidationException(tableflowTopic, errors);
                     }
 
-                    Optional<TableflowTopic> existingTableflowTopic = tableflowTopicService.findByName(ns, topic);
-                    TableflowTopicSpec existingSpec =
-                            existingTableflowTopic.map(TableflowTopic::getSpec).orElse(null);
-                    // A concurrent apply can change the stored spec while schema validation is in flight.
-                    ValidationResult validation = Objects.equals(validatedExistingSpec, existingSpec)
-                            ? specValidation
-                            : validator.validate(tableflowTopic, existingSpec);
-                    if (validation.hasErrors()) {
-                        throw new ResourceValidationException(tableflowTopic, validation.errors());
-                    }
-                    List<String> validationWarnings = validation.warnings();
-                    if (isSnapshotRetentionUnchanged(tableflowTopic.getSpec().getSnapshotRetentionMs(), existingSpec)) {
+                    if (isRetentionUnchanged(tableflowTopic.getSpec().getRetentionMs(), existingSpec)) {
                         return formatHttpResponse(
-                                existingTableflowTopic.orElseThrow(), ApplyStatus.UNCHANGED, validationWarnings);
+                                existingTableflowTopic.get(), ApplyStatus.UNCHANGED, validationWarnings);
                     }
 
                     assignResourceMetadata(tableflowTopic, ns, existingTableflowTopic.orElse(null));
@@ -182,9 +183,8 @@ public class TableflowTopicController extends NamespacedResourceController {
      * @param existingSpec The stored spec, or null on creation
      * @return True if the retention is omitted or matches the stored value on an existing topic
      */
-    private static boolean isSnapshotRetentionUnchanged(
-            @Nullable Long retention, @Nullable TableflowTopicSpec existingSpec) {
-        return existingSpec != null && (retention == null || retention.equals(existingSpec.getSnapshotRetentionMs()));
+    private static boolean isRetentionUnchanged(@Nullable Long retention, @Nullable TableflowTopicSpec existingSpec) {
+        return existingSpec != null && (retention == null || retention.equals(existingSpec.getRetentionMs()));
     }
 
     /**

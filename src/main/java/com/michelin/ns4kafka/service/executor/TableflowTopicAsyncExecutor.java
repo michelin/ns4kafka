@@ -168,7 +168,7 @@ public class TableflowTopicAsyncExecutor {
             return confluentCloudClient.createTableflowTopic(cluster, topic);
         }
 
-        Long retention = topic.getSpec().getSnapshotRetentionMs();
+        Long retention = topic.getSpec().getRetentionMs();
         String observedRetention = observed.spec().config() == null
                 ? null
                 : observed.spec().config().retentionMs();

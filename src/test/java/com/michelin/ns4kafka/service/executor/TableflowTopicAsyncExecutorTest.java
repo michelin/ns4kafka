@@ -179,7 +179,7 @@ class TableflowTopicAsyncExecutorTest {
         verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
         verify(confluentCloudClient, never()).updateTableflowTopic(any(), any(), anyLong());
 
-        tableflowTopic.getSpec().setSnapshotRetentionMs(retentionMs);
+        tableflowTopic.getSpec().setRetentionMs(retentionMs);
         when(confluentCloudClient.updateTableflowTopic(CLUSTER, TOPIC_NAME, retentionMs))
                 .thenReturn(Mono.error(new IllegalStateException("Update failed")), Mono.just(updated));
 
@@ -284,7 +284,7 @@ class TableflowTopicAsyncExecutorTest {
                         .status(Resource.Metadata.Status.ofPending())
                         .build())
                 .spec(TableflowTopic.TableflowTopicSpec.builder()
-                        .snapshotRetentionMs(172_800_000L)
+                        .retentionMs(172_800_000L)
                         .tableFormats(Set.of("ICEBERG"))
                         .storage(
                                 TableflowTopic.Storage.builder().kind("Managed").build())

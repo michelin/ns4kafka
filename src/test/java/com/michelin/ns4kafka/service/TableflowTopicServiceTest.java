@@ -18,6 +18,8 @@
  */
 package com.michelin.ns4kafka.service;
 
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidFieldValidationAtLeast;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidImmutableValue;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -51,6 +53,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
@@ -398,5 +401,59 @@ class TableflowTopicServiceTest {
                 List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."),
                 tableflowTopicService.validateConfiguration(namespace(), "orders"));
         verifyNoInteractions(schemaRegistryClient, tableflowTopicRepository);
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            value = {"86399999, false", "86400000, true", "9223372036854775807, true", "null, true"},
+            nullValues = "null")
+    void shouldValidateTableflowTopicRetention(Long retentionMs, boolean valid) {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .retentionMs(retentionMs)
+                        .build())
+                .build();
+
+        assertEquals(
+                valid ? List.of() : List.of(invalidFieldValidationAtLeast("retentionMs", "86399999", 86_400_000L)),
+                tableflowTopicService.validateTableflowTopic(tableflowTopic));
+    }
+
+    @Test
+    void shouldValidateTableflowTopicUpdate() {
+        TableflowTopic existing = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+        TableflowTopic unchanged = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+        TableflowTopic changed = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("DELTA"))
+                        .storage(TableflowTopic.Storage.builder().kind("BYOS").build())
+                        .build())
+                .build();
+
+        assertTrue(tableflowTopicService
+                .validateTableflowTopicUpdate(existing, unchanged)
+                .isEmpty());
+        assertEquals(
+                List.of(invalidImmutableValue("tableFormats", "DELTA"), invalidImmutableValue("storage.kind", "BYOS")),
+                tableflowTopicService.validateTableflowTopicUpdate(existing, changed));
     }
 }

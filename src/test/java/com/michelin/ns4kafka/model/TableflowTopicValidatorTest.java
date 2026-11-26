@@ -69,15 +69,14 @@ class TableflowTopicValidatorTest {
     void shouldValidateSnapshotRetentionAgainstNamespaceConstraints() {
         TableflowTopic topic = topic(Set.of("ICEBERG"), "Managed");
         TableflowTopicValidator validator = TableflowTopicValidator.builder()
-                .validationConstraints(
-                        Map.of("snapshotRetentionMs", ResourceValidator.Range.between(86_400_000, 172_800_000)))
+                .validationConstraints(Map.of("retentionMs", ResourceValidator.Range.between(86_400_000, 172_800_000)))
                 .build();
 
-        topic.getSpec().setSnapshotRetentionMs(172_800_000L);
+        topic.getSpec().setRetentionMs(172_800_000L);
         assertFalse(validator.validate(topic).hasErrors());
 
-        topic.getSpec().setSnapshotRetentionMs(604_800_000L);
-        assertTrue(validator.validate(topic).errors().getFirst().contains("snapshotRetentionMs"));
+        topic.getSpec().setRetentionMs(604_800_000L);
+        assertTrue(validator.validate(topic).errors().getFirst().contains("retentionMs"));
     }
 
     @ParameterizedTest

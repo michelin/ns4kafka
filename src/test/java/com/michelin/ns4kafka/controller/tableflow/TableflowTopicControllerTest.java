@@ -18,7 +18,6 @@
  */
 package com.michelin.ns4kafka.controller.tableflow;
 
-import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidImmutableField;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -94,7 +93,7 @@ class TableflowTopicControllerTest {
                         Resource.Metadata.builder().name("orders").generation(1).build())
                 .build();
         TableflowTopic request = icebergRequest();
-        request.getSpec().setSnapshotRetentionMs(172_800_000L);
+        request.getSpec().setRetentionMs(172_800_000L);
         TableflowTopic stored = expected == ApplyStatus.CHANGED ? icebergRequest() : null;
         when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.ofNullable(stored));
         TableflowTopic createdTableflowTopic = icebergRequest();
@@ -124,7 +123,7 @@ class TableflowTopicControllerTest {
                     assertNotNull(actual);
                     assertEquals(HttpStatus.OK, response.getStatus());
                     assertEquals(expected.toString(), response.header("X-Ns4kafka-Result"));
-                    assertEquals(172_800_000L, actual.getSpec().getSnapshotRetentionMs());
+                    assertEquals(172_800_000L, actual.getSpec().getRetentionMs());
                     assertNull(actual.getStatus());
                     assertEquals(
                             Resource.Metadata.Phase.PENDING,
@@ -157,7 +156,7 @@ class TableflowTopicControllerTest {
                         Resource.Metadata.builder().name("orders").generation(1).build())
                 .build();
         TableflowTopic request = icebergRequest();
-        request.getSpec().setSnapshotRetentionMs(172_800_000L);
+        request.getSpec().setRetentionMs(172_800_000L);
         TableflowTopic stored = expected == ApplyStatus.CHANGED ? icebergRequest() : null;
         when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.ofNullable(stored));
         request.getMetadata().setCluster("caller-cluster");
@@ -184,7 +183,7 @@ class TableflowTopicControllerTest {
                     assertEquals("test", actual.getMetadata().getNamespace());
                     assertEquals(Set.of("ICEBERG"), actual.getSpec().getTableFormats());
                     assertEquals("Managed", actual.getSpec().getStorage().getKind());
-                    assertEquals(172_800_000L, actual.getSpec().getSnapshotRetentionMs());
+                    assertEquals(172_800_000L, actual.getSpec().getRetentionMs());
                     assertNull(actual.getStatus());
                 })
                 .verifyComplete();
@@ -282,11 +281,37 @@ class TableflowTopicControllerTest {
         when(topicService.isNamespaceOwnerOfTopic("test", "other.orders")).thenReturn(false);
 
         StepVerifier.create(tableflowTopicController.apply("test", request, false))
-                .consumeErrorWith(error -> assertEquals(ResourceValidationException.class, error.getClass()))
+                .consumeErrorWith(error -> {
+                    assertEquals(ResourceValidationException.class, error.getClass());
+                    assertTrue(((ResourceValidationException) error)
+                            .getValidationErrors().stream()
+                                    .anyMatch(message -> message.contains("namespace is not owner of the resource")));
+                })
                 .verify();
 
+        verify(tableflowTopicService, never()).validateSchemas(any());
         verify(tableflowTopicService, never()).create(any());
-        verify(topicService, never()).findByName(any(Namespace.class), any());
+    }
+
+    @Test
+    void shouldNotCreateTableflowTopicWhenTableflowTopicIsInvalid() {
+        TableflowTopic request = icebergRequest();
+
+        when(namespaceService.findByName("test")).thenReturn(Optional.of(namespace()));
+        when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
+        when(tableflowTopicService.validateTableflowTopic(request)).thenReturn(List.of("Invalid retention"));
+
+        StepVerifier.create(tableflowTopicController.apply("test", request, false))
+                .consumeErrorWith(error -> {
+                    assertEquals(ResourceValidationException.class, error.getClass());
+                    assertTrue(((ResourceValidationException) error)
+                            .getValidationErrors()
+                            .contains("Invalid retention"));
+                })
+                .verify();
+
+        verify(tableflowTopicService, never()).validateSchemas(any());
+        verify(tableflowTopicService, never()).create(any());
     }
 
     @Test
@@ -442,44 +467,41 @@ class TableflowTopicControllerTest {
     }
 
     @Test
-    void shouldPreserveRetentionChangedDuringValidationWhenOmitted() {
+    void shouldKeepStoredRetentionWhenOmitted() {
         Namespace ns = namespace();
         ns.getSpec()
                 .getTableflowTopicValidator()
-                .setValidationConstraints(Map.of("snapshotRetentionMs", ResourceValidator.Range.atLeast(86_400_000L)));
+                .setValidationConstraints(Map.of("retentionMs", ResourceValidator.Range.atLeast(86_400_000L)));
         TableflowTopic request = icebergRequest();
         Topic source = Topic.builder()
                 .metadata(
                         Resource.Metadata.builder().name("orders").generation(1).build())
                 .build();
         TableflowTopic stored = icebergRequest();
-        stored.getSpec().setSnapshotRetentionMs(604_800_000L);
+        stored.getSpec().setRetentionMs(172_800_000L);
         stored.getMetadata().setStatus(Resource.Metadata.Status.ofSuccess());
-        TableflowTopic updated = icebergRequest();
-        updated.getSpec().setSnapshotRetentionMs(172_800_000L);
-        updated.getMetadata().setStatus(Resource.Metadata.Status.ofSuccess());
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
         when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(source));
         when(tableflowTopicService.validateSchemas(source)).thenReturn(Mono.just(List.of()));
-        when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.of(stored), Optional.of(updated));
+        when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.of(stored));
 
         StepVerifier.create(tableflowTopicController.apply("test", request, false))
                 .consumeNextWith(response -> {
                     assertEquals(HttpStatus.OK, response.getStatus());
                     assertEquals("unchanged", response.getHeaders().get("X-Ns4kafka-Result"));
-                    assertEquals(updated, response.body());
+                    assertEquals(stored, response.body());
                 })
                 .verifyComplete();
 
-        assertNull(request.getSpec().getSnapshotRetentionMs());
+        assertNull(request.getSpec().getRetentionMs());
         verify(tableflowTopicService, never()).create(any());
         verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
     }
 
     @Test
-    void shouldRejectChangesToTableFormatsAndStorage() {
+    void shouldNotUpdateTableflowTopicWhenImmutableFieldsChange() {
         Namespace ns = namespace();
         Topic source = Topic.builder()
                 .metadata(
@@ -487,24 +509,24 @@ class TableflowTopicControllerTest {
                 .build();
         TableflowTopic stored = icebergRequest();
         stored.getSpec().setTableFormats(Set.of("DELTA"));
-        stored.getSpec().getStorage().setKind("BYOS");
         TableflowTopic request = icebergRequest();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
         when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(source));
         when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.of(stored));
+        when(tableflowTopicService.validateTableflowTopicUpdate(stored, request))
+                .thenReturn(List.of("Immutable error"));
 
         StepVerifier.create(tableflowTopicController.apply("test", request, false))
                 .consumeErrorWith(error -> {
                     assertEquals(ResourceValidationException.class, error.getClass());
-                    assertTrue(((ResourceValidationException) error)
-                            .getValidationErrors()
-                            .containsAll(List.of(
-                                    invalidImmutableField("tableFormats"), invalidImmutableField("storage.kind"))));
+                    assertEquals(
+                            List.of("Immutable error"), ((ResourceValidationException) error).getValidationErrors());
                 })
                 .verify();
 
+        verify(tableflowTopicService, never()).validateSchemas(any());
         verify(tableflowTopicService, never()).create(any());
     }
 

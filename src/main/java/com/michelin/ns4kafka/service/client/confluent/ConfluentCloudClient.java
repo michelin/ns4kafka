@@ -87,7 +87,7 @@ public class ConfluentCloudClient {
             includes = ReadTimeoutException.class)
     public Mono<TableflowTopicResponse> createTableflowTopic(String kafkaCluster, TableflowTopic tableflowTopic) {
         ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
-        Long retentionMs = tableflowTopic.getSpec().getSnapshotRetentionMs();
+        Long retentionMs = tableflowTopic.getSpec().getRetentionMs();
         TableflowTopicRequest body = new TableflowTopicRequest(new TableflowTopicRequest.Spec(
                 tableflowTopic.getMetadata().getName(),
                 new TableflowTopicRequest.Storage(
@@ -100,6 +100,7 @@ public class ConfluentCloudClient {
         URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
                 .path(TABLEFLOW_TOPICS_PATH)
                 .build();
+
         HttpRequest<?> request =
                 HttpRequest.POST(uri, body).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
@@ -126,10 +127,12 @@ public class ConfluentCloudClient {
                 new TableflowTopicRequest.Reference(config.getEnvironmentId()),
                 new TableflowTopicRequest.Reference(config.getClusterId()),
                 new TableflowTopicRequest.Config(Long.toString(retentionMs))));
+
         URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
                 .path(TABLEFLOW_TOPICS_PATH)
                 .path(name)
                 .build();
+
         HttpRequest<?> request =
                 HttpRequest.PATCH(uri, body).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 

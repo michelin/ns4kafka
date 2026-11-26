@@ -18,6 +18,8 @@
  */
 package com.michelin.ns4kafka.service;
 
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidFieldValidationAtLeast;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidImmutableValue;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowClusterConfiguration;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 
@@ -33,8 +35,10 @@ import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRes
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
 import com.michelin.ns4kafka.util.RegexUtils;
 import jakarta.inject.Singleton;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -43,6 +47,8 @@ import reactor.core.scheduler.Schedulers;
 /** Service to manage Tableflow topics. */
 @Singleton
 public class TableflowTopicService {
+    private static final long MIN_RETENTION_MS = 86_400_000L;
+
     private final AclService aclService;
     private final TopicService topicService;
     private final ConfluentCloudClient confluentCloudClient;
@@ -213,6 +219,52 @@ public class TableflowTopicService {
         }
 
         return List.of(invalidTableflowClusterConfiguration(topic));
+    }
+
+    /**
+     * Validate a Tableflow topic.
+     *
+     * @param tableflowTopic The Tableflow topic
+     * @return The validation errors
+     */
+    public List<String> validateTableflowTopic(TableflowTopic tableflowTopic) {
+        List<String> validationErrors = new ArrayList<>();
+        Long retentionMs = tableflowTopic.getSpec().getRetentionMs();
+
+        if (retentionMs != null && retentionMs < MIN_RETENTION_MS) {
+            validationErrors.add(
+                    invalidFieldValidationAtLeast("retentionMs", retentionMs.toString(), MIN_RETENTION_MS));
+        }
+
+        return validationErrors;
+    }
+
+    /**
+     * Validate an existing Tableflow topic can be updated with the new given configuration.
+     *
+     * @param existingTableflowTopic The existing Tableflow topic
+     * @param newTableflowTopic The new Tableflow topic
+     * @return The validation errors
+     */
+    public List<String> validateTableflowTopicUpdate(
+            TableflowTopic existingTableflowTopic, TableflowTopic newTableflowTopic) {
+        List<String> validationErrors = new ArrayList<>();
+        TableflowTopic.TableflowTopicSpec existingSpec = existingTableflowTopic.getSpec();
+        TableflowTopic.TableflowTopicSpec newSpec = newTableflowTopic.getSpec();
+
+        if (!Objects.equals(existingSpec.getTableFormats(), newSpec.getTableFormats())) {
+            validationErrors.add(invalidImmutableValue(
+                    "tableFormats",
+                    newSpec.getTableFormats() == null ? null : String.join(",", newSpec.getTableFormats())));
+        }
+
+        if (!Objects.equals(existingSpec.getStorage(), newSpec.getStorage())) {
+            validationErrors.add(invalidImmutableValue(
+                    "storage.kind",
+                    newSpec.getStorage() == null ? null : newSpec.getStorage().getKind()));
+        }
+
+        return validationErrors;
     }
 
     /**
