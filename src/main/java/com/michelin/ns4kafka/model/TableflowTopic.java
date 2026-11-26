@@ -75,10 +75,19 @@ public class TableflowTopic extends Resource {
         private Storage storage;
 
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        @Schema(
-                description = "Maximum age of table snapshots or versions in milliseconds. "
-                        + "Use 9223372036854775807 for infinite snapshot expiration.")
+        @Schema(description = "Snapshot retention in milliseconds.")
         private Long retentionMs;
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @Schema(description = "Mode to handle record failures during materialization.")
+        private ErrorHandlingMode errorHandlingMode;
+    }
+
+    /** Tableflow topic error handling mode. */
+    public enum ErrorHandlingMode {
+        SUSPEND,
+        SKIP,
+        LOG
     }
 
     /** Tableflow topic storage. */

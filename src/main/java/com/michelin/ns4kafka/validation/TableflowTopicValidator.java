@@ -63,6 +63,9 @@ public class TableflowTopicValidator extends ResourceValidator {
         Long retention = spec.getRetentionMs() == null && existingSpec != null
                 ? existingSpec.getRetentionMs()
                 : spec.getRetentionMs();
+        TableflowTopic.ErrorHandlingMode errorHandlingMode = spec.getErrorHandlingMode() == null && existingSpec != null
+                ? existingSpec.getErrorHandlingMode()
+                : spec.getErrorHandlingMode();
         List<String> validationWarnings = new ArrayList<>();
 
         validationConstraints.forEach((key, value) -> {
@@ -77,6 +80,7 @@ public class TableflowTopicValidator extends ResourceValidator {
                                         .map(TableflowTopic.Storage::getKind)
                                         .orElse(null);
                             case "retentionMs" -> Objects.toString(retention, null);
+                            case "errorHandlingMode" -> Objects.toString(errorHandlingMode, null);
                             default -> null;
                         };
                 value.ensureValid(key, fieldValue);

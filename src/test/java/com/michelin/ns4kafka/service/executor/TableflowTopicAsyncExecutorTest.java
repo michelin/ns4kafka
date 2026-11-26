@@ -21,7 +21,6 @@ package com.michelin.ns4kafka.service.executor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -145,7 +144,7 @@ class TableflowTopicAsyncExecutorTest {
                 .id("tf-" + TOPIC_NAME)
                 .spec(TableflowTopicResponse.Spec.builder()
                         .displayName(TOPIC_NAME)
-                        .config(new TableflowTopicRequest.Config("604800000"))
+                        .config(new TableflowTopicRequest.Config("604800000", null))
                         .tableFormats(Set.of("ICEBERG"))
                         .storage(new TableflowTopicResponse.Storage("Managed"))
                         .build())
@@ -163,7 +162,7 @@ class TableflowTopicAsyncExecutorTest {
                         TOPIC_NAME,
                         Set.of("ICEBERG"),
                         new TableflowTopicResponse.Storage("Managed"),
-                        new TableflowTopicRequest.Config(Long.toString(retentionMs))),
+                        new TableflowTopicRequest.Config(Long.toString(retentionMs), null)),
                 tableflowTopicResponse.status());
         when(confluentCloudClient.listTableflowTopics(CLUSTER))
                 .thenReturn(
@@ -177,10 +176,10 @@ class TableflowTopicAsyncExecutorTest {
         assertEquals(1, tableflowTopic.getMetadata().getGeneration());
         verify(tableflowTopicRepository).create(tableflowTopic);
         verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
-        verify(confluentCloudClient, never()).updateTableflowTopic(any(), any(), anyLong());
+        verify(confluentCloudClient, never()).updateTableflowTopic(any(), any());
 
         tableflowTopic.getSpec().setRetentionMs(retentionMs);
-        when(confluentCloudClient.updateTableflowTopic(CLUSTER, TOPIC_NAME, retentionMs))
+        when(confluentCloudClient.updateTableflowTopic(CLUSTER, tableflowTopic))
                 .thenReturn(Mono.error(new IllegalStateException("Update failed")), Mono.just(updated));
 
         StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
@@ -194,7 +193,54 @@ class TableflowTopicAsyncExecutorTest {
 
         StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
         assertEquals(2, tableflowTopic.getMetadata().getGeneration());
-        verify(confluentCloudClient, times(2)).updateTableflowTopic(CLUSTER, TOPIC_NAME, retentionMs);
+        verify(confluentCloudClient, times(2)).updateTableflowTopic(CLUSTER, tableflowTopic);
+        verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
+    }
+
+    @Test
+    void shouldReconcileErrorHandlingModeOnAnExistingTableflowTopic() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name(TOPIC_NAME)
+                        .namespace("ns1")
+                        .cluster(CLUSTER)
+                        .generation(0)
+                        .updateTimestamp(Date.from(INSTANT))
+                        .status(Resource.Metadata.Status.ofSuccess())
+                        .build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .errorHandlingMode(TableflowTopic.ErrorHandlingMode.SKIP)
+                        .build())
+                .build();
+
+        TableflowTopicResponse tableflowTopicResponse = TableflowTopicResponse.builder()
+                .id("tf-" + TOPIC_NAME)
+                .spec(TableflowTopicResponse.Spec.builder()
+                        .displayName(TOPIC_NAME)
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND")))
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .build())
+                .status(new TableflowTopicResponse.Status("RUNNING", null))
+                .build();
+
+        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
+        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
+        when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
+        when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
+        when(confluentCloudClient.updateTableflowTopic(CLUSTER, tableflowTopic))
+                .thenReturn(Mono.just(tableflowTopicResponse));
+
+        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        verify(confluentCloudClient).updateTableflowTopic(CLUSTER, tableflowTopic);
+
+        tableflowTopic.getSpec().setErrorHandlingMode(TableflowTopic.ErrorHandlingMode.SUSPEND);
+        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        verify(confluentCloudClient, times(1)).updateTableflowTopic(any(), any());
         verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
     }
 
@@ -314,7 +360,7 @@ class TableflowTopicAsyncExecutorTest {
                 "The existing Confluent Tableflow configuration differs in table formats or storage kind.",
                 tableflowTopic.getMetadata().getStatus().getMessage());
         verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
-        verify(confluentCloudClient, never()).updateTableflowTopic(any(), any(), anyLong());
+        verify(confluentCloudClient, never()).updateTableflowTopic(any(), any());
     }
 
     @Test

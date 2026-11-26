@@ -79,6 +79,26 @@ class TableflowTopicValidatorTest {
         assertTrue(validator.validate(topic).errors().getFirst().contains("retentionMs"));
     }
 
+    @Test
+    void shouldValidateErrorHandlingModeAgainstNamespaceConstraints() {
+        TableflowTopic topic = topic(Set.of("ICEBERG"), "Managed");
+        TableflowTopicValidator validator = TableflowTopicValidator.builder()
+                .validationConstraints(Map.of("errorHandlingMode", ResourceValidator.ValidString.in("SUSPEND", "SKIP")))
+                .build();
+        TableflowTopic.TableflowTopicSpec existingSpec = TableflowTopic.TableflowTopicSpec.builder()
+                .errorHandlingMode(TableflowTopic.ErrorHandlingMode.LOG)
+                .build();
+
+        topic.getSpec().setErrorHandlingMode(TableflowTopic.ErrorHandlingMode.SKIP);
+        assertFalse(validator.validate(topic).hasErrors());
+
+        topic.getSpec().setErrorHandlingMode(TableflowTopic.ErrorHandlingMode.LOG);
+        assertTrue(validator.validate(topic).errors().getFirst().contains("errorHandlingMode"));
+
+        topic.getSpec().setErrorHandlingMode(null);
+        assertTrue(validator.validate(topic, existingSpec).errors().getFirst().contains("LOG"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"DELTA", "OTHER", "iceberg"})
     void shouldRejectFormatsOutsideTheNamespaceAllowlist(String format) {

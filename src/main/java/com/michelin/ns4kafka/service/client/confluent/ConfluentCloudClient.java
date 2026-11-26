@@ -74,73 +74,6 @@ public class ConfluentCloudClient {
     }
 
     /**
-     * Create a Tableflow topic.
-     *
-     * @param kafkaCluster The Kafka cluster
-     * @param tableflowTopic The Tableflow topic
-     * @return The created Tableflow topic
-     */
-    @Retryable(
-            delay = "${ns4kafka.retry.delay}",
-            attempts = "${ns4kafka.retry.attempt}",
-            multiplier = "${ns4kafka.retry.multiplier}",
-            includes = ReadTimeoutException.class)
-    public Mono<TableflowTopicResponse> createTableflowTopic(String kafkaCluster, TableflowTopic tableflowTopic) {
-        ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
-        Long retentionMs = tableflowTopic.getSpec().getRetentionMs();
-        TableflowTopicRequest body = new TableflowTopicRequest(new TableflowTopicRequest.Spec(
-                tableflowTopic.getMetadata().getName(),
-                new TableflowTopicRequest.Storage(
-                        tableflowTopic.getSpec().getStorage().getKind()),
-                tableflowTopic.getSpec().getTableFormats(),
-                new TableflowTopicRequest.Reference(config.getEnvironmentId()),
-                new TableflowTopicRequest.Reference(config.getClusterId()),
-                retentionMs == null ? null : new TableflowTopicRequest.Config(retentionMs.toString())));
-
-        URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
-                .path(TABLEFLOW_TOPICS_PATH)
-                .build();
-
-        HttpRequest<?> request =
-                HttpRequest.POST(uri, body).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
-
-        return Mono.from(httpClient.retrieve(
-                request, Argument.of(TableflowTopicResponse.class), Argument.of(ConfluentCloudErrorResponse.class)));
-    }
-
-    /**
-     * Update snapshot retention for an existing Tableflow topic.
-     *
-     * @param kafkaCluster The Kafka cluster
-     * @param name The source Kafka topic name
-     * @param retentionMs The snapshot retention in milliseconds
-     * @return The updated Tableflow topic
-     */
-    @Retryable(
-            delay = "${ns4kafka.retry.delay}",
-            attempts = "${ns4kafka.retry.attempt}",
-            multiplier = "${ns4kafka.retry.multiplier}",
-            includes = ReadTimeoutException.class)
-    public Mono<TableflowTopicResponse> updateTableflowTopic(String kafkaCluster, String name, long retentionMs) {
-        ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
-        TableflowTopicRequest.Update body = new TableflowTopicRequest.Update(new TableflowTopicRequest.UpdateSpec(
-                new TableflowTopicRequest.Reference(config.getEnvironmentId()),
-                new TableflowTopicRequest.Reference(config.getClusterId()),
-                new TableflowTopicRequest.Config(Long.toString(retentionMs))));
-
-        URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
-                .path(TABLEFLOW_TOPICS_PATH)
-                .path(name)
-                .build();
-
-        HttpRequest<?> request =
-                HttpRequest.PATCH(uri, body).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
-
-        return Mono.from(httpClient.retrieve(
-                request, Argument.of(TableflowTopicResponse.class), Argument.of(ConfluentCloudErrorResponse.class)));
-    }
-
-    /**
      * List all Tableflow topics of a cluster.
      *
      * @param kafkaCluster The Kafka cluster
@@ -164,25 +97,68 @@ public class ConfluentCloudClient {
     }
 
     /**
-     * List a page of Tableflow topics.
+     * Create a Tableflow topic.
      *
-     * @param config The Confluent Cloud properties
-     * @param pageToken The page token, or null for the first page
-     * @return The Tableflow topics page
+     * @param kafkaCluster The Kafka cluster
+     * @param tableflowTopic The Tableflow topic
+     * @return The created Tableflow topic
      */
-    private Mono<TableflowTopicListResponse> listTableflowTopicsPage(
-            ManagedClusterProperties.ConfluentCloudProperties config, @Nullable String pageToken) {
+    @Retryable(
+            delay = "${ns4kafka.retry.delay}",
+            attempts = "${ns4kafka.retry.attempt}",
+            multiplier = "${ns4kafka.retry.multiplier}",
+            includes = ReadTimeoutException.class)
+    public Mono<TableflowTopicResponse> createTableflowTopic(String kafkaCluster, TableflowTopic tableflowTopic) {
+        ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
+        TableflowTopicRequest body = new TableflowTopicRequest(new TableflowTopicRequest.Spec(
+                tableflowTopic.getMetadata().getName(),
+                new TableflowTopicRequest.Storage(
+                        tableflowTopic.getSpec().getStorage().getKind()),
+                tableflowTopic.getSpec().getTableFormats(),
+                new TableflowTopicRequest.Reference(config.getEnvironmentId()),
+                new TableflowTopicRequest.Reference(config.getClusterId()),
+                buildConfig(tableflowTopic)));
+
         URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
                 .path(TABLEFLOW_TOPICS_PATH)
-                .queryParam("environment", config.getEnvironmentId())
-                .queryParam("spec.kafka_cluster", config.getClusterId())
-                .queryParam("page_size", TABLEFLOW_PAGE_SIZE)
                 .build();
 
-        HttpRequest<?> request = HttpRequest.GET(pageToken == null ? uri : URI.create(uri + "&page_token=" + pageToken))
-                .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
+        HttpRequest<?> request =
+                HttpRequest.POST(uri, body).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
-        return Mono.from(httpClient.retrieve(request, TableflowTopicListResponse.class));
+        return Mono.from(httpClient.retrieve(
+                request, Argument.of(TableflowTopicResponse.class), Argument.of(ConfluentCloudErrorResponse.class)));
+    }
+
+    /**
+     * Update the mutable configuration of an existing Tableflow topic.
+     *
+     * @param kafkaCluster The Kafka cluster
+     * @param tableflowTopic The Tableflow topic
+     * @return The updated Tableflow topic
+     */
+    @Retryable(
+            delay = "${ns4kafka.retry.delay}",
+            attempts = "${ns4kafka.retry.attempt}",
+            multiplier = "${ns4kafka.retry.multiplier}",
+            includes = ReadTimeoutException.class)
+    public Mono<TableflowTopicResponse> updateTableflowTopic(String kafkaCluster, TableflowTopic tableflowTopic) {
+        ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
+        TableflowTopicRequest.Update body = new TableflowTopicRequest.Update(new TableflowTopicRequest.UpdateSpec(
+                new TableflowTopicRequest.Reference(config.getEnvironmentId()),
+                new TableflowTopicRequest.Reference(config.getClusterId()),
+                buildConfig(tableflowTopic)));
+
+        URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
+                .path(TABLEFLOW_TOPICS_PATH)
+                .path(tableflowTopic.getMetadata().getName())
+                .build();
+
+        HttpRequest<?> request =
+                HttpRequest.PATCH(uri, body).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
+
+        return Mono.from(httpClient.retrieve(
+                request, Argument.of(TableflowTopicResponse.class), Argument.of(ConfluentCloudErrorResponse.class)));
     }
 
     /**
@@ -253,6 +229,48 @@ public class ConfluentCloudClient {
                 .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
         return Mono.from(httpClient.retrieve(request, RoleBindingResponse.class));
+    }
+
+    /**
+     * List a page of Tableflow topics.
+     *
+     * @param config The Confluent Cloud properties
+     * @param pageToken The page token, or null for the first page
+     * @return The Tableflow topics page
+     */
+    private Mono<TableflowTopicListResponse> listTableflowTopicsPage(
+            ManagedClusterProperties.ConfluentCloudProperties config, @Nullable String pageToken) {
+        URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
+                .path(TABLEFLOW_TOPICS_PATH)
+                .queryParam("environment", config.getEnvironmentId())
+                .queryParam("spec.kafka_cluster", config.getClusterId())
+                .queryParam("page_size", TABLEFLOW_PAGE_SIZE)
+                .build();
+
+        HttpRequest<?> request = HttpRequest.GET(pageToken == null ? uri : URI.create(uri + "&page_token=" + pageToken))
+                .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
+
+        return Mono.from(httpClient.retrieve(request, TableflowTopicListResponse.class));
+    }
+
+    /**
+     * Build the Tableflow topic configuration from the specified values.
+     *
+     * @param tableflowTopic The Tableflow topic
+     * @return The configuration, or null if nothing is specified
+     */
+    private static TableflowTopicRequest.@Nullable Config buildConfig(TableflowTopic tableflowTopic) {
+        Long retentionMs = tableflowTopic.getSpec().getRetentionMs();
+        TableflowTopic.ErrorHandlingMode errorHandlingMode =
+                tableflowTopic.getSpec().getErrorHandlingMode();
+
+        if (retentionMs == null && errorHandlingMode == null) {
+            return null;
+        }
+
+        return new TableflowTopicRequest.Config(
+                retentionMs == null ? null : retentionMs.toString(),
+                errorHandlingMode == null ? null : new TableflowTopicRequest.ErrorHandling(errorHandlingMode.name()));
     }
 
     /**

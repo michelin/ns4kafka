@@ -50,7 +50,14 @@ public record TableflowTopicRequest(Spec spec) {
 
     /** Tableflow topic configuration. */
     @Serdeable
-    public record Config(@JsonProperty("retention_ms") String retentionMs) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Config(
+            @JsonProperty("retention_ms") String retentionMs,
+            @JsonProperty("error_handling") ErrorHandling errorHandling) {}
+
+    /** Tableflow topic error handling. */
+    @Serdeable
+    public record ErrorHandling(String mode) {}
 
     /** Tableflow topic storage. */
     @Serdeable

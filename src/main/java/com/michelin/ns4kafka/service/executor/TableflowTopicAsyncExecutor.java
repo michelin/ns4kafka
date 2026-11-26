@@ -24,17 +24,19 @@ import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.ConfluentCloudErrorResponse;
+import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import io.micronaut.context.annotation.EachBean;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import jakarta.inject.Singleton;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -92,7 +94,46 @@ public class TableflowTopicAsyncExecutor {
                     List<TableflowTopic> ns4KafkaTableflowTopics =
                             tableflowTopicRepository.findAllForCluster(managedClusterProperties.getName());
 
-                    return applyTableflowTopics(ns4KafkaTableflowTopics, brokerTableflowTopics)
+                    List<TableflowTopic> toCreate = ns4KafkaTableflowTopics.stream()
+                            .filter(tableflowTopic -> !brokerTableflowTopics.containsKey(
+                                    tableflowTopic.getMetadata().getName()))
+                            .toList();
+
+                    List<TableflowTopic> toUpdate = ns4KafkaTableflowTopics.stream()
+                            .filter(tableflowTopic -> {
+                                TableflowTopicResponse brokerTableflowTopic = brokerTableflowTopics.get(
+                                        tableflowTopic.getMetadata().getName());
+                                return brokerTableflowTopic != null;
+                                // && matchesConfiguration(tableflowTopic, brokerTableflowTopic)
+                                // && hasMutableConfigurationChanged(tableflowTopic, brokerTableflowTopic);
+                            })
+                            .toList();
+
+                    if (!toCreate.isEmpty()) {
+                        log.atDebug()
+                                .addArgument(() -> toCreate.stream()
+                                        .map(tableflowTopic ->
+                                                tableflowTopic.getMetadata().getName())
+                                        .collect(Collectors.joining(",")))
+                                .log("Tableflow topic(s) to create: {}.");
+                    }
+
+                    if (!toUpdate.isEmpty()) {
+                        log.atDebug()
+                                .addArgument(() -> toUpdate.stream()
+                                        .map(tableflowTopic ->
+                                                tableflowTopic.getMetadata().getName())
+                                        .collect(Collectors.joining(",")))
+                                .log("Tableflow topic(s) to update: {}.");
+                    }
+
+                    return createTableflowTopics(toCreate)
+                            .flatMap(creationErrors -> updateTableflowTopics(toUpdate)
+                                    .map(updateErrors -> {
+                                        Map<String, String> applyErrors = new HashMap<>(creationErrors);
+                                        applyErrors.putAll(updateErrors);
+                                        return applyErrors;
+                                    }))
                             .publishOn(Schedulers.boundedElastic())
                             .doOnNext(applyErrors ->
                                     updateStatuses(ns4KafkaTableflowTopics, brokerTableflowTopics, applyErrors));
@@ -106,24 +147,53 @@ public class TableflowTopicAsyncExecutor {
     }
 
     /**
-     * Apply Tableflow topics.
+     * Create Tableflow topics.
      *
-     * @param topics The desired Tableflow topics
-     * @param brokerTableflowTopics The observed Tableflow topics by name
+     * @param toCreate The Tableflow topics to create
+     * @return The error message of each Tableflow topic that could not be created, by topic name
+     */
+    private Mono<Map<String, String>> createTableflowTopics(List<TableflowTopic> toCreate) {
+        return applyTableflowTopics(
+                toCreate,
+                tableflowTopic ->
+                        confluentCloudClient.createTableflowTopic(managedClusterProperties.getName(), tableflowTopic),
+                "creating");
+    }
+
+    /**
+     * Update Tableflow topics.
+     *
+     * @param toUpdate The Tableflow topics to update
+     * @return The error message of each Tableflow topic that could not be updated, by topic name
+     */
+    private Mono<Map<String, String>> updateTableflowTopics(List<TableflowTopic> toUpdate) {
+        return applyTableflowTopics(
+                toUpdate,
+                tableflowTopic ->
+                        confluentCloudClient.updateTableflowTopic(managedClusterProperties.getName(), tableflowTopic),
+                "updating");
+    }
+
+    /**
+     * Apply an operation on Tableflow topics.
+     *
+     * @param tableflowTopics The Tableflow topics
+     * @param operation The operation to apply on each Tableflow topic
+     * @param action The action name used in logs
      * @return The error message of each Tableflow topic that could not be applied, by topic name
      */
     private Mono<Map<String, String>> applyTableflowTopics(
-            List<TableflowTopic> topics, Map<String, TableflowTopicResponse> brokerTableflowTopics) {
+            List<TableflowTopic> tableflowTopics,
+            Function<TableflowTopic, Mono<TableflowTopicResponse>> operation,
+            String action) {
         return Mono.defer(() -> {
             Map<String, String> applyErrors = new ConcurrentHashMap<>();
 
-            return Flux.fromIterable(topics)
-                    .concatMap(tableflowTopic -> Mono.defer(() -> applyTableflowTopic(
-                                    tableflowTopic,
-                                    brokerTableflowTopics.get(
-                                            tableflowTopic.getMetadata().getName())))
+            return Flux.fromIterable(tableflowTopics)
+                    .concatMap(tableflowTopic -> Mono.defer(() -> operation.apply(tableflowTopic))
                             .doOnNext(_ -> log.info(
-                                    "Success applying Tableflow topic {} on cluster {}.",
+                                    "Success {} Tableflow topic {} on cluster {}.",
+                                    action,
                                     tableflowTopic.getMetadata().getName(),
                                     managedClusterProperties.getName()))
                             .onErrorResume(e -> {
@@ -140,7 +210,8 @@ public class TableflowTopicAsyncExecutor {
                                                 e.getMessage(), e.getClass().getName());
 
                                 log.error(
-                                        "Error while applying Tableflow topic {} on cluster {}.",
+                                        "Error while {} Tableflow topic {} on cluster {}.",
+                                        action,
                                         tableflowTopic.getMetadata().getName(),
                                         managedClusterProperties.getName(),
                                         e);
@@ -150,35 +221,6 @@ public class TableflowTopicAsyncExecutor {
                             }))
                     .then(Mono.fromSupplier(() -> applyErrors));
         });
-    }
-
-    /**
-     * Create a missing topic or update its retention when the immutable configuration matches.
-     *
-     * @param topic The desired Tableflow topic
-     * @param observed The Confluent topic, if present
-     * @return The operation response, or empty when no write is needed
-     */
-    private Mono<TableflowTopicResponse> applyTableflowTopic(
-            TableflowTopic topic, @Nullable TableflowTopicResponse observed) {
-        String cluster = managedClusterProperties.getName();
-        String name = topic.getMetadata().getName();
-        if (observed == null) {
-            log.debug("Start creating Tableflow topic {} on cluster {}.", name, cluster);
-            return confluentCloudClient.createTableflowTopic(cluster, topic);
-        }
-
-        Long retention = topic.getSpec().getRetentionMs();
-        String observedRetention = observed.spec().config() == null
-                ? null
-                : observed.spec().config().retentionMs();
-        if (retention == null
-                || retention.toString().equals(observedRetention)
-                || !matchesConfiguration(topic, observed)) {
-            return Mono.empty();
-        }
-        log.debug("Start updating Tableflow topic {} on cluster {}.", name, cluster);
-        return confluentCloudClient.updateTableflowTopic(cluster, name, retention);
     }
 
     /**
@@ -243,6 +285,28 @@ public class TableflowTopicAsyncExecutor {
                 && Objects.equals(
                         desiredStorage == null ? null : desiredStorage.getKind(),
                         observedStorage == null ? null : observedStorage.kind());
+    }
+
+    /**
+     * Check if a specified mutable value of a Tableflow topic differs from its Confluent Cloud configuration.
+     *
+     * @param tableflowTopic The Tableflow topic
+     * @param response The Confluent Cloud Tableflow topic
+     * @return True if a specified mutable value differs, false otherwise
+     */
+    private static boolean hasMutableConfigurationChanged(
+            TableflowTopic tableflowTopic, TableflowTopicResponse response) {
+        Long retention = tableflowTopic.getSpec().getRetentionMs();
+        TableflowTopic.ErrorHandlingMode errorHandlingMode =
+                tableflowTopic.getSpec().getErrorHandlingMode();
+        TableflowTopicRequest.Config observedConfig = response.spec().config();
+        String observedRetention = observedConfig == null ? null : observedConfig.retentionMs();
+        String observedErrorHandlingMode = observedConfig == null || observedConfig.errorHandling() == null
+                ? null
+                : observedConfig.errorHandling().mode();
+
+        return (retention != null && !retention.toString().equals(observedRetention))
+                || (errorHandlingMode != null && !errorHandlingMode.name().equals(observedErrorHandlingMode));
     }
 
     /**

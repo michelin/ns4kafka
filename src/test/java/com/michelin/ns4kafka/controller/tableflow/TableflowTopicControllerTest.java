@@ -467,19 +467,17 @@ class TableflowTopicControllerTest {
     }
 
     @Test
-    void shouldKeepStoredRetentionWhenOmitted() {
+    void shouldNotInheritStoredRetentionWhenOmitted() {
         Namespace ns = namespace();
-        ns.getSpec()
-                .getTableflowTopicValidator()
-                .setValidationConstraints(Map.of("retentionMs", ResourceValidator.Range.atLeast(86_400_000L)));
         TableflowTopic request = icebergRequest();
+        request.getSpec().setErrorHandlingMode(TableflowTopic.ErrorHandlingMode.SKIP);
         Topic source = Topic.builder()
                 .metadata(
                         Resource.Metadata.builder().name("orders").generation(1).build())
                 .build();
         TableflowTopic stored = icebergRequest();
         stored.getSpec().setRetentionMs(172_800_000L);
-        stored.getMetadata().setStatus(Resource.Metadata.Status.ofSuccess());
+        stored.getSpec().setErrorHandlingMode(TableflowTopic.ErrorHandlingMode.SUSPEND);
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
@@ -487,17 +485,19 @@ class TableflowTopicControllerTest {
         when(tableflowTopicService.validateSchemas(source)).thenReturn(Mono.just(List.of()));
         when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.of(stored));
 
-        StepVerifier.create(tableflowTopicController.apply("test", request, false))
+        StepVerifier.create(tableflowTopicController.apply("test", request, true))
                 .consumeNextWith(response -> {
-                    assertEquals(HttpStatus.OK, response.getStatus());
-                    assertEquals("unchanged", response.getHeaders().get("X-Ns4kafka-Result"));
-                    assertEquals(stored, response.body());
+                    TableflowTopic actual = response.body();
+                    assertNotNull(actual);
+                    assertEquals("changed", response.getHeaders().get("X-Ns4kafka-Result"));
+                    assertNull(actual.getSpec().getRetentionMs());
+                    assertEquals(
+                            TableflowTopic.ErrorHandlingMode.SKIP,
+                            actual.getSpec().getErrorHandlingMode());
                 })
                 .verifyComplete();
 
-        assertNull(request.getSpec().getRetentionMs());
         verify(tableflowTopicService, never()).create(any());
-        verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
     }
 
     @Test

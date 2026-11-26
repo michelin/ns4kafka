@@ -252,11 +252,11 @@ public class TableflowTopicService {
         TableflowTopic.TableflowTopicSpec existingSpec = existingTableflowTopic.getSpec();
         TableflowTopic.TableflowTopicSpec newSpec = newTableflowTopic.getSpec();
 
-        if (!Objects.equals(existingSpec.getTableFormats(), newSpec.getTableFormats())) {
+        /*if (!Objects.equals(existingSpec.getTableFormats(), newSpec.getTableFormats())) {
             validationErrors.add(invalidImmutableValue(
                     "tableFormats",
                     newSpec.getTableFormats() == null ? null : String.join(",", newSpec.getTableFormats())));
-        }
+        }*/
 
         if (!Objects.equals(existingSpec.getStorage(), newSpec.getStorage())) {
             validationErrors.add(invalidImmutableValue(

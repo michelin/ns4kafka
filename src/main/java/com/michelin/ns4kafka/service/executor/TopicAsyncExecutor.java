@@ -55,7 +55,6 @@ import org.apache.kafka.common.config.ConfigResource;
 @EachBean(ManagedClusterProperties.class)
 @Singleton
 public class TopicAsyncExecutor {
-
     private final ManagedClusterProperties managedClusterProperties;
     private final TopicRepository topicRepository;
 
