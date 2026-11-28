@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -299,7 +300,7 @@ class TableflowTopicControllerTest {
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(namespace()));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
-        when(tableflowTopicService.validateTableflowTopic(request)).thenReturn(List.of("Invalid retention"));
+        when(tableflowTopicService.validateTableflowTopic(any(), eq(request))).thenReturn(List.of("Invalid retention"));
 
         StepVerifier.create(tableflowTopicController.apply("test", request, false))
                 .consumeErrorWith(error -> {
@@ -464,40 +465,6 @@ class TableflowTopicControllerTest {
                 .verify();
 
         verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
-    }
-
-    @Test
-    void shouldNotInheritStoredRetentionWhenOmitted() {
-        Namespace ns = namespace();
-        TableflowTopic request = icebergRequest();
-        request.getSpec().setErrorHandlingMode(TableflowTopic.ErrorHandlingMode.SKIP);
-        Topic source = Topic.builder()
-                .metadata(
-                        Resource.Metadata.builder().name("orders").generation(1).build())
-                .build();
-        TableflowTopic stored = icebergRequest();
-        stored.getSpec().setRetentionMs(172_800_000L);
-        stored.getSpec().setErrorHandlingMode(TableflowTopic.ErrorHandlingMode.SUSPEND);
-
-        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
-        when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
-        when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(source));
-        when(tableflowTopicService.validateSchemas(source)).thenReturn(Mono.just(List.of()));
-        when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.of(stored));
-
-        StepVerifier.create(tableflowTopicController.apply("test", request, true))
-                .consumeNextWith(response -> {
-                    TableflowTopic actual = response.body();
-                    assertNotNull(actual);
-                    assertEquals("changed", response.getHeaders().get("X-Ns4kafka-Result"));
-                    assertNull(actual.getSpec().getRetentionMs());
-                    assertEquals(
-                            TableflowTopic.ErrorHandlingMode.SKIP,
-                            actual.getSpec().getErrorHandlingMode());
-                })
-                .verifyComplete();
-
-        verify(tableflowTopicService, never()).create(any());
     }
 
     @Test

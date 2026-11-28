@@ -81,6 +81,12 @@ public class TableflowTopic extends Resource {
         @JsonInclude(JsonInclude.Include.NON_NULL)
         @Schema(description = "Mode to handle record failures during materialization.")
         private ErrorHandlingMode errorHandlingMode;
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @Schema(
+                description =
+                        "Topic where failed records are logged. Required if the error handling mode is LOG, ignored otherwise.")
+        private String errorTopic;
     }
 
     /** Tableflow topic error handling mode. */

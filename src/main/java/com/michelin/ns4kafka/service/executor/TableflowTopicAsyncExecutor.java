@@ -31,8 +31,11 @@ import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import jakarta.inject.Singleton;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -103,9 +106,8 @@ public class TableflowTopicAsyncExecutor {
                             .filter(tableflowTopic -> {
                                 TableflowTopicResponse brokerTableflowTopic = brokerTableflowTopics.get(
                                         tableflowTopic.getMetadata().getName());
-                                return brokerTableflowTopic != null;
-                                // && matchesConfiguration(tableflowTopic, brokerTableflowTopic)
-                                // && hasMutableConfigurationChanged(tableflowTopic, brokerTableflowTopic);
+                                return brokerTableflowTopic != null
+                                        && hasConfigChanges(tableflowTopic, brokerTableflowTopic);
                             })
                             .toList();
 
@@ -135,8 +137,7 @@ public class TableflowTopicAsyncExecutor {
                                         return applyErrors;
                                     }))
                             .publishOn(Schedulers.boundedElastic())
-                            .doOnNext(applyErrors ->
-                                    updateStatuses(ns4KafkaTableflowTopics, brokerTableflowTopics, applyErrors));
+                            .doOnNext(applyErrors -> updateStatuses(ns4KafkaTableflowTopics, applyErrors));
                 })
                 .then()
                 .doOnError(exception -> log.error(
@@ -227,27 +228,15 @@ public class TableflowTopicAsyncExecutor {
      * Update the status of the Tableflow topics.
      *
      * @param ns4KafkaTableflowTopics The Ns4Kafka Tableflow topics
-     * @param brokerTableflowTopics The Confluent Cloud Tableflow topics by name
      * @param applyErrors The error message of each Tableflow topic that could not be applied, by topic name
      */
-    private void updateStatuses(
-            List<TableflowTopic> ns4KafkaTableflowTopics,
-            Map<String, TableflowTopicResponse> brokerTableflowTopics,
-            Map<String, String> applyErrors) {
+    private void updateStatuses(List<TableflowTopic> ns4KafkaTableflowTopics, Map<String, String> applyErrors) {
         ns4KafkaTableflowTopics.forEach(tableflowTopic -> {
-            TableflowTopicResponse brokerTableflowTopic =
-                    brokerTableflowTopics.get(tableflowTopic.getMetadata().getName());
-
-            Resource.Metadata.Status status;
-            if (applyErrors.containsKey(tableflowTopic.getMetadata().getName())) {
-                status = Resource.Metadata.Status.ofFailed(
-                        applyErrors.get(tableflowTopic.getMetadata().getName()));
-            } else if (brokerTableflowTopic != null && !matchesConfiguration(tableflowTopic, brokerTableflowTopic)) {
-                status = Resource.Metadata.Status.ofFailed(
-                        "The existing Confluent Tableflow configuration differs in table formats or storage kind.");
-            } else {
-                status = Resource.Metadata.Status.ofSuccess();
-            }
+            Resource.Metadata.Status status =
+                    applyErrors.containsKey(tableflowTopic.getMetadata().getName())
+                            ? Resource.Metadata.Status.ofFailed(
+                                    applyErrors.get(tableflowTopic.getMetadata().getName()))
+                            : Resource.Metadata.Status.ofSuccess();
 
             if (Objects.equals(tableflowTopic.getMetadata().getStatus(), status)) {
                 return;
@@ -270,43 +259,45 @@ public class TableflowTopicAsyncExecutor {
     }
 
     /**
-     * Check if a Tableflow topic matches its Confluent Cloud configuration.
-     *
-     * @param tableflowTopic The Tableflow topic
-     * @param response The Confluent Cloud Tableflow topic
-     * @return true if they match, false otherwise
-     */
-    private static boolean matchesConfiguration(TableflowTopic tableflowTopic, TableflowTopicResponse response) {
-        TableflowTopic.Storage desiredStorage = tableflowTopic.getSpec().getStorage();
-        TableflowTopicResponse.Storage observedStorage = response.spec().storage();
-        return Objects.equals(
-                        tableflowTopic.getSpec().getTableFormats(),
-                        response.spec().tableFormats())
-                && Objects.equals(
-                        desiredStorage == null ? null : desiredStorage.getKind(),
-                        observedStorage == null ? null : observedStorage.kind());
-    }
-
-    /**
      * Check if a specified mutable value of a Tableflow topic differs from its Confluent Cloud configuration.
      *
      * @param tableflowTopic The Tableflow topic
      * @param response The Confluent Cloud Tableflow topic
      * @return True if a specified mutable value differs, false otherwise
      */
-    private static boolean hasMutableConfigurationChanged(
-            TableflowTopic tableflowTopic, TableflowTopicResponse response) {
-        Long retention = tableflowTopic.getSpec().getRetentionMs();
+    private boolean hasConfigChanges(TableflowTopic tableflowTopic, TableflowTopicResponse response) {
+        Long retentionMs = tableflowTopic.getSpec().getRetentionMs();
         TableflowTopic.ErrorHandlingMode errorHandlingMode =
                 tableflowTopic.getSpec().getErrorHandlingMode();
-        TableflowTopicRequest.Config observedConfig = response.spec().config();
-        String observedRetention = observedConfig == null ? null : observedConfig.retentionMs();
-        String observedErrorHandlingMode = observedConfig == null || observedConfig.errorHandling() == null
-                ? null
-                : observedConfig.errorHandling().mode();
+        Optional<TableflowTopicRequest.Config> observedConfig =
+                Optional.ofNullable(response.spec().config());
+        Optional<TableflowTopicRequest.ErrorHandling> observedErrorHandling =
+                observedConfig.map(TableflowTopicRequest.Config::errorHandling);
 
-        return (retention != null && !retention.toString().equals(observedRetention))
-                || (errorHandlingMode != null && !errorHandlingMode.name().equals(observedErrorHandlingMode));
+        return !tableflowTopic.getSpec().getTableFormats().stream()
+                        .map(tableFormat -> tableFormat.toUpperCase(Locale.ROOT))
+                        .collect(Collectors.toSet())
+                        .equals(Optional.ofNullable(response.spec().tableFormats()).orElse(Set.of()).stream()
+                                .map(tableFormat -> tableFormat.toUpperCase(Locale.ROOT))
+                                .collect(Collectors.toSet()))
+                || (retentionMs != null
+                        && !retentionMs
+                                .toString()
+                                .equals(observedConfig
+                                        .map(TableflowTopicRequest.Config::retentionMs)
+                                        .orElse(null)))
+                || (errorHandlingMode != null
+                        && !errorHandlingMode
+                                .name()
+                                .equals(observedErrorHandling
+                                        .map(TableflowTopicRequest.ErrorHandling::mode)
+                                        .orElse(null)))
+                || (errorHandlingMode == TableflowTopic.ErrorHandlingMode.LOG
+                        && !Objects.equals(
+                                tableflowTopic.getSpec().getErrorTopic(),
+                                observedErrorHandling
+                                        .map(TableflowTopicRequest.ErrorHandling::target)
+                                        .orElse(null)));
     }
 
     /**

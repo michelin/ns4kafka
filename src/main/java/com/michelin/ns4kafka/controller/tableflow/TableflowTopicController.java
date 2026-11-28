@@ -124,7 +124,7 @@ public class TableflowTopicController extends NamespacedResourceController {
                     invalidTableflowSourceTopic(tableflowTopic.getMetadata().getName()));
         }
 
-        validationErrors.addAll(tableflowTopicService.validateTableflowTopic(tableflowTopic));
+        validationErrors.addAll(tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
 
         Optional<TableflowTopic> existingTableflowTopic = tableflowTopicService.findByName(
                 ns, tableflowTopic.getMetadata().getName());
@@ -133,7 +133,7 @@ public class TableflowTopicController extends NamespacedResourceController {
 
         if (ns.getSpec().getTableflowTopicValidator() != null) {
             ValidationResult validationResult =
-                    ns.getSpec().getTableflowTopicValidator().validate(tableflowTopic, existingSpec);
+                    ns.getSpec().getTableflowTopicValidator().validate(tableflowTopic);
             validationErrors.addAll(validationResult.errors());
             validationWarnings.addAll(validationResult.warnings());
         }

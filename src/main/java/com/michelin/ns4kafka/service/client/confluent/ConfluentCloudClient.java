@@ -145,6 +145,7 @@ public class ConfluentCloudClient {
     public Mono<TableflowTopicResponse> updateTableflowTopic(String kafkaCluster, TableflowTopic tableflowTopic) {
         ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
         TableflowTopicRequest.Update body = new TableflowTopicRequest.Update(new TableflowTopicRequest.UpdateSpec(
+                tableflowTopic.getSpec().getTableFormats(),
                 new TableflowTopicRequest.Reference(config.getEnvironmentId()),
                 new TableflowTopicRequest.Reference(config.getClusterId()),
                 buildConfig(tableflowTopic)));
@@ -270,7 +271,13 @@ public class ConfluentCloudClient {
 
         return new TableflowTopicRequest.Config(
                 retentionMs == null ? null : retentionMs.toString(),
-                errorHandlingMode == null ? null : new TableflowTopicRequest.ErrorHandling(errorHandlingMode.name()));
+                errorHandlingMode == null
+                        ? null
+                        : new TableflowTopicRequest.ErrorHandling(
+                                errorHandlingMode.name(),
+                                errorHandlingMode == TableflowTopic.ErrorHandlingMode.LOG
+                                        ? tableflowTopic.getSpec().getErrorTopic()
+                                        : null));
     }
 
     /**

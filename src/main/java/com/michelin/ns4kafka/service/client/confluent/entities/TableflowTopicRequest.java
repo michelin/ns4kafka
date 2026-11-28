@@ -43,7 +43,9 @@ public record TableflowTopicRequest(Spec spec) {
 
     /** Writable Tableflow configuration and its cluster scope. */
     @Serdeable
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record UpdateSpec(
+            @JsonProperty("table_formats") Set<String> tableFormats,
             Reference environment,
             @JsonProperty("kafka_cluster") Reference kafkaCluster,
             Config config) {}
@@ -57,7 +59,8 @@ public record TableflowTopicRequest(Spec spec) {
 
     /** Tableflow topic error handling. */
     @Serdeable
-    public record ErrorHandling(String mode) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record ErrorHandling(String mode, String target) {}
 
     /** Tableflow topic storage. */
     @Serdeable

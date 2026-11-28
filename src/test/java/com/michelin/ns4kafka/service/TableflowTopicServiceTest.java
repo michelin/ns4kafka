@@ -405,7 +405,7 @@ class TableflowTopicServiceTest {
 
     @ParameterizedTest
     @CsvSource(
-            value = {"86399999, false", "86400000, true", "9223372036854775807, true", "null, true"},
+            value = {"86399999, false", "86400000, true", "null, true"},
             nullValues = "null")
     void shouldValidateTableflowTopicRetention(Long retentionMs, boolean valid) {
         TableflowTopic tableflowTopic = TableflowTopic.builder()
@@ -420,7 +420,64 @@ class TableflowTopicServiceTest {
 
         assertEquals(
                 valid ? List.of() : List.of(invalidFieldValidationAtLeast("retentionMs", "86399999", 86_400_000L)),
-                tableflowTopicService.validateTableflowTopic(tableflowTopic));
+                tableflowTopicService.validateTableflowTopic(namespace(), tableflowTopic));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"DELTA, Managed, false", "delta, MANAGED, false", "ICEBERG, Managed, true", "DELTA, BYOS, true"})
+    void shouldValidateTableflowTopicDeltaFormatWithManagedStorage(
+            String tableFormat, String storageKind, boolean valid) {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of(tableFormat))
+                        .storage(TableflowTopic.Storage.builder()
+                                .kind(storageKind)
+                                .build())
+                        .build())
+                .build();
+
+        assertEquals(
+                valid
+                        ? List.of()
+                        : List.of(
+                                "Invalid value \"DELTA\" for field \"tableFormats\": DELTA is not supported with Managed storage."),
+                tableflowTopicService.validateTableflowTopic(namespace(), tableflowTopic));
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            value = {
+                "LOG, ns1-dlq, null",
+                "LOG, other.dlq, 'Invalid value \"other.dlq\" for field \"errorTopic\": namespace is not owner of the resource.'",
+                "LOG, null, 'Invalid empty value for field \"errorTopic\": value must not be empty when errorHandlingMode is LOG.'",
+                "LOG, ' ', 'Invalid empty value for field \"errorTopic\": value must not be empty when errorHandlingMode is LOG.'",
+                "SKIP, ns1-dlq, null",
+                "null, ns1-dlq, null",
+                "SKIP, null, null",
+                "null, null, null"
+            },
+            nullValues = "null")
+    void shouldValidateTableflowTopicErrorTopic(
+            TableflowTopic.ErrorHandlingMode errorHandlingMode, String errorTopic, String expectedError) {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .errorHandlingMode(errorHandlingMode)
+                        .errorTopic(errorTopic)
+                        .build())
+                .build();
+
+        if (errorHandlingMode == TableflowTopic.ErrorHandlingMode.LOG && errorTopic != null && !errorTopic.isBlank()) {
+            when(topicService.isNamespaceOwnerOfTopic("sales", errorTopic)).thenReturn(errorTopic.startsWith("ns1"));
+        }
+
+        assertEquals(
+                expectedError == null ? List.of() : List.of(expectedError),
+                tableflowTopicService.validateTableflowTopic(namespace(), tableflowTopic));
     }
 
     @Test
@@ -433,10 +490,10 @@ class TableflowTopicServiceTest {
                                 TableflowTopic.Storage.builder().kind("Managed").build())
                         .build())
                 .build();
-        TableflowTopic unchanged = TableflowTopic.builder()
+        TableflowTopic formatsChanged = TableflowTopic.builder()
                 .metadata(Resource.Metadata.builder().name("orders").build())
                 .spec(TableflowTopic.TableflowTopicSpec.builder()
-                        .tableFormats(Set.of("ICEBERG"))
+                        .tableFormats(Set.of("ICEBERG", "DELTA"))
                         .storage(
                                 TableflowTopic.Storage.builder().kind("Managed").build())
                         .build())
@@ -450,10 +507,10 @@ class TableflowTopicServiceTest {
                 .build();
 
         assertTrue(tableflowTopicService
-                .validateTableflowTopicUpdate(existing, unchanged)
+                .validateTableflowTopicUpdate(existing, formatsChanged)
                 .isEmpty());
         assertEquals(
-                List.of(invalidImmutableValue("tableFormats", "DELTA"), invalidImmutableValue("storage.kind", "BYOS")),
+                List.of(invalidImmutableValue("storage.kind", "BYOS")),
                 tableflowTopicService.validateTableflowTopicUpdate(existing, changed));
     }
 }

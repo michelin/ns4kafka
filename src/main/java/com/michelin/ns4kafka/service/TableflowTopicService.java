@@ -20,7 +20,10 @@ package com.michelin.ns4kafka.service;
 
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidFieldValidationAtLeast;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidImmutableValue;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidOwner;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowClusterConfiguration;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowDeltaWithManagedStorage;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopicRequired;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 
 import com.michelin.ns4kafka.model.AccessControlEntry;
@@ -34,6 +37,7 @@ import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
 import com.michelin.ns4kafka.util.RegexUtils;
+import io.micronaut.core.util.StringUtils;
 import jakarta.inject.Singleton;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +52,8 @@ import reactor.core.scheduler.Schedulers;
 @Singleton
 public class TableflowTopicService {
     private static final long MIN_RETENTION_MS = 86_400_000L;
+    private static final String DELTA_FORMAT = "DELTA";
+    private static final String MANAGED_STORAGE = "Managed";
 
     private final AclService aclService;
     private final TopicService topicService;
@@ -224,16 +230,41 @@ public class TableflowTopicService {
     /**
      * Validate a Tableflow topic.
      *
+     * @param namespace The namespace
      * @param tableflowTopic The Tableflow topic
      * @return The validation errors
      */
-    public List<String> validateTableflowTopic(TableflowTopic tableflowTopic) {
+    public List<String> validateTableflowTopic(Namespace namespace, TableflowTopic tableflowTopic) {
         List<String> validationErrors = new ArrayList<>();
         Long retentionMs = tableflowTopic.getSpec().getRetentionMs();
 
         if (retentionMs != null && retentionMs < MIN_RETENTION_MS) {
             validationErrors.add(
                     invalidFieldValidationAtLeast("retentionMs", retentionMs.toString(), MIN_RETENTION_MS));
+        }
+
+        boolean deltaFormat = tableflowTopic.getSpec().getTableFormats() != null
+                && tableflowTopic.getSpec().getTableFormats().stream().anyMatch(DELTA_FORMAT::equalsIgnoreCase);
+        boolean managedStorage = tableflowTopic.getSpec().getStorage() != null
+                && MANAGED_STORAGE.equalsIgnoreCase(
+                        tableflowTopic.getSpec().getStorage().getKind());
+
+        if (deltaFormat && managedStorage) {
+            validationErrors.add(invalidTableflowDeltaWithManagedStorage());
+        }
+
+        if (tableflowTopic.getSpec().getErrorHandlingMode() != TableflowTopic.ErrorHandlingMode.LOG) {
+            return validationErrors;
+        }
+
+        String errorTopic = tableflowTopic.getSpec().getErrorTopic();
+        if (!StringUtils.hasText(errorTopic)) {
+            validationErrors.add(invalidTableflowErrorTopicRequired());
+            return validationErrors;
+        }
+
+        if (!topicService.isNamespaceOwnerOfTopic(namespace.getMetadata().getName(), errorTopic)) {
+            validationErrors.add(invalidOwner("errorTopic", errorTopic));
         }
 
         return validationErrors;
@@ -251,12 +282,6 @@ public class TableflowTopicService {
         List<String> validationErrors = new ArrayList<>();
         TableflowTopic.TableflowTopicSpec existingSpec = existingTableflowTopic.getSpec();
         TableflowTopic.TableflowTopicSpec newSpec = newTableflowTopic.getSpec();
-
-        /*if (!Objects.equals(existingSpec.getTableFormats(), newSpec.getTableFormats())) {
-            validationErrors.add(invalidImmutableValue(
-                    "tableFormats",
-                    newSpec.getTableFormats() == null ? null : String.join(",", newSpec.getTableFormats())));
-        }*/
 
         if (!Objects.equals(existingSpec.getStorage(), newSpec.getStorage())) {
             validationErrors.add(invalidImmutableValue(
