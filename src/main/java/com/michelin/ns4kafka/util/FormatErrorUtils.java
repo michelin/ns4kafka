@@ -650,6 +650,16 @@ public class FormatErrorUtils {
     }
 
     /**
+     * Invalid Tableflow error topic, the topic must exist.
+     *
+     * @param errorTopic The error topic name
+     * @return The error message
+     */
+    public static String invalidTableflowErrorTopic(String errorTopic) {
+        return INVALID_FIELD.formatted(errorTopic, "errorTopic", "the topic must exist");
+    }
+
+    /**
      * Invalid Tableflow error topic, required when the error handling mode is LOG.
      *
      * @return The error message

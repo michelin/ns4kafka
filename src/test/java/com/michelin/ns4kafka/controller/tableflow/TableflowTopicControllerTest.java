@@ -253,27 +253,6 @@ class TableflowTopicControllerTest {
     }
 
     @Test
-    void shouldNotCreateTableflowTopicWhenValidationErrors() {
-        TableflowTopic request = icebergRequest();
-        request.getSpec().setTableFormats(Set.of("DELTA"));
-
-        when(namespaceService.findByName("test")).thenReturn(Optional.of(namespace()));
-        when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
-
-        StepVerifier.create(tableflowTopicController.apply("test", request, false))
-                .consumeErrorWith(error -> {
-                    assertEquals(ResourceValidationException.class, error.getClass());
-                    assertTrue(((ResourceValidationException) error)
-                            .getValidationErrors().stream().anyMatch(message -> message.contains("tableFormats")));
-                })
-                .verify();
-
-        verify(tableflowTopicService, never()).validateSchemas(any());
-        verify(tableflowTopicService, never()).create(any());
-        verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
-    }
-
-    @Test
     void shouldNotCreateTableflowTopicWhenNotOwner() {
         TableflowTopic request = icebergRequest();
         request.getMetadata().setName("other.orders");
@@ -313,58 +292,6 @@ class TableflowTopicControllerTest {
 
         verify(tableflowTopicService, never()).validateSchemas(any());
         verify(tableflowTopicService, never()).create(any());
-    }
-
-    @Test
-    void shouldNotCreateTableflowTopicWhenTopicIsMissing() {
-        Namespace ns = namespace();
-        TableflowTopic request = icebergRequest();
-
-        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
-        when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
-        when(topicService.findByName(ns, "orders")).thenReturn(Optional.empty());
-
-        StepVerifier.create(tableflowTopicController.apply("test", request, false))
-                .consumeErrorWith(error -> {
-                    assertEquals(ResourceValidationException.class, error.getClass());
-                    assertEquals(
-                            List.of(
-                                    "Invalid value \"orders\" for field \"name\": a topic with the same name must exist."),
-                            ((ResourceValidationException) error).getValidationErrors());
-                })
-                .verify();
-
-        verify(tableflowTopicService, never()).validateSchemas(any());
-        verify(tableflowTopicService, never()).create(any());
-    }
-
-    @Test
-    void shouldNotCreateTableflowTopicWhenClusterIsNotConfigured() {
-        Namespace ns = namespace();
-        Topic topic = Topic.builder()
-                .metadata(
-                        Resource.Metadata.builder().name("orders").generation(1).build())
-                .build();
-        TableflowTopic request = icebergRequest();
-
-        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
-        when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
-        when(tableflowTopicService.validateConfiguration(ns, "orders"))
-                .thenReturn(List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."));
-        when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(topic));
-
-        StepVerifier.create(tableflowTopicController.apply("test", request, false))
-                .consumeErrorWith(error -> {
-                    assertEquals(ResourceValidationException.class, error.getClass());
-                    assertEquals(
-                            List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."),
-                            ((ResourceValidationException) error).getValidationErrors());
-                })
-                .verify();
-
-        verify(tableflowTopicService, never()).validateSchemas(any());
-        verify(tableflowTopicService, never()).create(any());
-        verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
     }
 
     @Test

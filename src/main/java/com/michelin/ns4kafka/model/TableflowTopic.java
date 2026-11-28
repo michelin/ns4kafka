@@ -20,7 +20,6 @@ package com.michelin.ns4kafka.model;
 
 import static com.michelin.ns4kafka.util.enumation.Kind.TABLEFLOW_TOPIC;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import io.micronaut.serde.annotation.Serdeable;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
@@ -66,6 +65,9 @@ public class TableflowTopic extends Resource {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class TableflowTopicSpec {
+        public static final long DEFAULT_RETENTION_MS = 604800000L;
+        public static final ErrorHandlingMode DEFAULT_ERROR_HANDLING_MODE = ErrorHandlingMode.SUSPEND;
+
         @NotEmpty @Schema(
                 requiredMode = Schema.RequiredMode.REQUIRED,
                 description = "Table formats to materialize the topic into.")
@@ -74,15 +76,14 @@ public class TableflowTopic extends Resource {
         @Valid @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "Storage where the tables are written.")
         private Storage storage;
 
-        @JsonInclude(JsonInclude.Include.NON_NULL)
-        @Schema(description = "Snapshot retention in milliseconds.")
-        private Long retentionMs;
+        @Builder.Default
+        @Schema(description = "Snapshot retention in milliseconds.", defaultValue = "604800000")
+        private Long retentionMs = DEFAULT_RETENTION_MS;
 
-        @JsonInclude(JsonInclude.Include.NON_NULL)
-        @Schema(description = "Mode to handle record failures during materialization.")
-        private ErrorHandlingMode errorHandlingMode;
+        @Builder.Default
+        @Schema(description = "Mode to handle record failures during materialization.", defaultValue = "SUSPEND")
+        private ErrorHandlingMode errorHandlingMode = DEFAULT_ERROR_HANDLING_MODE;
 
-        @JsonInclude(JsonInclude.Include.NON_NULL)
         @Schema(
                 description =
                         "Topic where failed records are logged. Required if the error handling mode is LOG, ignored otherwise.")
@@ -123,7 +124,6 @@ public class TableflowTopic extends Resource {
     @Serdeable
     @NoArgsConstructor
     @AllArgsConstructor
-    @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class TableflowTopicState {
         private String phase;
         private String errorMessage;

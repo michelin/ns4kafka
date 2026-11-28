@@ -117,7 +117,13 @@ public class ConfluentCloudClient {
                 tableflowTopic.getSpec().getTableFormats(),
                 new TableflowTopicRequest.Reference(config.getEnvironmentId()),
                 new TableflowTopicRequest.Reference(config.getClusterId()),
-                buildConfig(tableflowTopic)));
+                new TableflowTopicRequest.Config(
+                        tableflowTopic.getSpec().getRetentionMs().toString(),
+                        new TableflowTopicRequest.ErrorHandling(
+                                tableflowTopic.getSpec().getErrorHandlingMode().name(),
+                                tableflowTopic.getSpec().getErrorHandlingMode() == TableflowTopic.ErrorHandlingMode.LOG
+                                        ? tableflowTopic.getSpec().getErrorTopic()
+                                        : null))));
 
         URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
                 .path(TABLEFLOW_TOPICS_PATH)
@@ -148,7 +154,13 @@ public class ConfluentCloudClient {
                 tableflowTopic.getSpec().getTableFormats(),
                 new TableflowTopicRequest.Reference(config.getEnvironmentId()),
                 new TableflowTopicRequest.Reference(config.getClusterId()),
-                buildConfig(tableflowTopic)));
+                new TableflowTopicRequest.Config(
+                        tableflowTopic.getSpec().getRetentionMs().toString(),
+                        new TableflowTopicRequest.ErrorHandling(
+                                tableflowTopic.getSpec().getErrorHandlingMode().name(),
+                                tableflowTopic.getSpec().getErrorHandlingMode() == TableflowTopic.ErrorHandlingMode.LOG
+                                        ? tableflowTopic.getSpec().getErrorTopic()
+                                        : null))));
 
         URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
                 .path(TABLEFLOW_TOPICS_PATH)
@@ -252,32 +264,6 @@ public class ConfluentCloudClient {
                 .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
         return Mono.from(httpClient.retrieve(request, TableflowTopicListResponse.class));
-    }
-
-    /**
-     * Build the Tableflow topic configuration from the specified values.
-     *
-     * @param tableflowTopic The Tableflow topic
-     * @return The configuration, or null if nothing is specified
-     */
-    private static TableflowTopicRequest.@Nullable Config buildConfig(TableflowTopic tableflowTopic) {
-        Long retentionMs = tableflowTopic.getSpec().getRetentionMs();
-        TableflowTopic.ErrorHandlingMode errorHandlingMode =
-                tableflowTopic.getSpec().getErrorHandlingMode();
-
-        if (retentionMs == null && errorHandlingMode == null) {
-            return null;
-        }
-
-        return new TableflowTopicRequest.Config(
-                retentionMs == null ? null : retentionMs.toString(),
-                errorHandlingMode == null
-                        ? null
-                        : new TableflowTopicRequest.ErrorHandling(
-                                errorHandlingMode.name(),
-                                errorHandlingMode == TableflowTopic.ErrorHandlingMode.LOG
-                                        ? tableflowTopic.getSpec().getErrorTopic()
-                                        : null));
     }
 
     /**

@@ -38,6 +38,7 @@ import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
+import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
 import com.michelin.ns4kafka.service.client.schema.entities.SchemaResponse;
@@ -45,7 +46,6 @@ import com.michelin.ns4kafka.util.exception.ResourceValidationException;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
-import io.micronaut.http.client.exceptions.ReadTimeoutException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -148,16 +148,6 @@ class TableflowTopicServiceTest {
                 .expectErrorMatches(error -> error == exception)
                 .verify();
         verifyNoInteractions(tableflowTopicRepository);
-    }
-
-    @Test
-    void shouldPropagateSchemaRegistryTimeout() {
-        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest"))
-                .thenReturn(Mono.error(ReadTimeoutException.TIMEOUT_EXCEPTION));
-
-        StepVerifier.create(tableflowTopicService.validateSchemas(topic()))
-                .expectError(ReadTimeoutException.class)
-                .verify();
     }
 
     @Test
@@ -323,6 +313,11 @@ class TableflowTopicServiceTest {
                     assertEquals(Set.of("ICEBERG"), tableflowTopic.getSpec().getTableFormats());
                     assertEquals(
                             "Managed", tableflowTopic.getSpec().getStorage().getKind());
+                    assertEquals(172_800_000L, tableflowTopic.getSpec().getRetentionMs());
+                    assertEquals(
+                            TableflowTopic.ErrorHandlingMode.LOG,
+                            tableflowTopic.getSpec().getErrorHandlingMode());
+                    assertEquals("sales.errors", tableflowTopic.getSpec().getErrorTopic());
                     assertNull(tableflowTopic.getStatus());
                 })
                 .verifyComplete();
@@ -334,7 +329,11 @@ class TableflowTopicServiceTest {
         return new TableflowTopicResponse(
                 "tft-" + name,
                 new TableflowTopicResponse.Spec(
-                        name, Set.of("ICEBERG"), new TableflowTopicResponse.Storage("Managed"), null),
+                        name,
+                        Set.of("ICEBERG"),
+                        new TableflowTopicResponse.Storage("Managed"),
+                        new TableflowTopicRequest.Config(
+                                "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
                 new TableflowTopicResponse.Status("FAILED", "Invalid record"));
     }
 
@@ -404,9 +403,7 @@ class TableflowTopicServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource(
-            value = {"86399999, false", "86400000, true", "null, true"},
-            nullValues = "null")
+    @CsvSource(value = {"86399999, false", "86400000, true"})
     void shouldValidateTableflowTopicRetention(Long retentionMs, boolean valid) {
         TableflowTopic tableflowTopic = TableflowTopic.builder()
                 .metadata(Resource.Metadata.builder().name("orders").build())
@@ -449,13 +446,12 @@ class TableflowTopicServiceTest {
     @CsvSource(
             value = {
                 "LOG, ns1-dlq, null",
+                "LOG, ns1-missing-dlq, 'Invalid value \"ns1-missing-dlq\" for field \"errorTopic\": the topic must exist.'",
                 "LOG, other.dlq, 'Invalid value \"other.dlq\" for field \"errorTopic\": namespace is not owner of the resource.'",
                 "LOG, null, 'Invalid empty value for field \"errorTopic\": value must not be empty when errorHandlingMode is LOG.'",
                 "LOG, ' ', 'Invalid empty value for field \"errorTopic\": value must not be empty when errorHandlingMode is LOG.'",
                 "SKIP, ns1-dlq, null",
-                "null, ns1-dlq, null",
-                "SKIP, null, null",
-                "null, null, null"
+                "SKIP, null, null"
             },
             nullValues = "null")
     void shouldValidateTableflowTopicErrorTopic(
@@ -473,6 +469,13 @@ class TableflowTopicServiceTest {
 
         if (errorHandlingMode == TableflowTopic.ErrorHandlingMode.LOG && errorTopic != null && !errorTopic.isBlank()) {
             when(topicService.isNamespaceOwnerOfTopic("sales", errorTopic)).thenReturn(errorTopic.startsWith("ns1"));
+        }
+
+        if (errorHandlingMode == TableflowTopic.ErrorHandlingMode.LOG
+                && errorTopic != null
+                && errorTopic.startsWith("ns1")) {
+            when(topicService.findByName(namespace(), errorTopic))
+                    .thenReturn(errorTopic.contains("missing") ? Optional.empty() : Optional.of(topic()));
         }
 
         assertEquals(

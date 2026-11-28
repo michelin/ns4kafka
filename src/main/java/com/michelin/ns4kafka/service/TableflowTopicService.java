@@ -23,6 +23,7 @@ import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidImmutableValue;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidOwner;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowClusterConfiguration;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowDeltaWithManagedStorage;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopic;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopicRequired;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 
@@ -34,6 +35,7 @@ import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
+import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
 import com.michelin.ns4kafka.util.RegexUtils;
@@ -192,19 +194,39 @@ public class TableflowTopicService {
                 .filter(response -> topicService
                         .findByName(namespace, response.spec().displayName())
                         .isPresent())
-                .map(response -> TableflowTopic.builder()
-                        .metadata(Resource.Metadata.builder()
-                                .name(response.spec().displayName())
-                                .build())
-                        .spec(TableflowTopic.TableflowTopicSpec.builder()
-                                .tableFormats(response.spec().tableFormats())
-                                .storage(Optional.ofNullable(response.spec().storage())
-                                        .map(storage -> TableflowTopic.Storage.builder()
-                                                .kind(storage.kind())
-                                                .build())
-                                        .orElse(null))
-                                .build())
-                        .build());
+                .map(response -> {
+                    Optional<TableflowTopicRequest.Config> config =
+                            Optional.ofNullable(response.spec().config());
+                    Optional<TableflowTopicRequest.ErrorHandling> errorHandling =
+                            config.map(TableflowTopicRequest.Config::errorHandling);
+
+                    return TableflowTopic.builder()
+                            .metadata(Resource.Metadata.builder()
+                                    .name(response.spec().displayName())
+                                    .build())
+                            .spec(TableflowTopic.TableflowTopicSpec.builder()
+                                    .tableFormats(response.spec().tableFormats())
+                                    .storage(Optional.ofNullable(response.spec().storage())
+                                            .map(storage -> TableflowTopic.Storage.builder()
+                                                    .kind(storage.kind())
+                                                    .build())
+                                            .orElse(null))
+                                    .retentionMs(config.map(TableflowTopicRequest.Config::retentionMs)
+                                            .map(Long::valueOf)
+                                            .orElse(TableflowTopic.TableflowTopicSpec.DEFAULT_RETENTION_MS))
+                                    .errorHandlingMode(errorHandling
+                                            .map(TableflowTopicRequest.ErrorHandling::mode)
+                                            .map(TableflowTopic.ErrorHandlingMode::valueOf)
+                                            .orElse(TableflowTopic.TableflowTopicSpec.DEFAULT_ERROR_HANDLING_MODE))
+                                    .errorTopic(errorHandling
+                                            .filter(handling -> TableflowTopic.ErrorHandlingMode.LOG
+                                                    .name()
+                                                    .equals(handling.mode()))
+                                            .map(TableflowTopicRequest.ErrorHandling::target)
+                                            .orElse(null))
+                                    .build())
+                            .build();
+                });
     }
 
     /**
@@ -236,11 +258,9 @@ public class TableflowTopicService {
      */
     public List<String> validateTableflowTopic(Namespace namespace, TableflowTopic tableflowTopic) {
         List<String> validationErrors = new ArrayList<>();
-        Long retentionMs = tableflowTopic.getSpec().getRetentionMs();
-
-        if (retentionMs != null && retentionMs < MIN_RETENTION_MS) {
-            validationErrors.add(
-                    invalidFieldValidationAtLeast("retentionMs", retentionMs.toString(), MIN_RETENTION_MS));
+        if (tableflowTopic.getSpec().getRetentionMs() < MIN_RETENTION_MS) {
+            validationErrors.add(invalidFieldValidationAtLeast(
+                    "retentionMs", tableflowTopic.getSpec().getRetentionMs().toString(), MIN_RETENTION_MS));
         }
 
         boolean deltaFormat = tableflowTopic.getSpec().getTableFormats() != null
@@ -265,6 +285,11 @@ public class TableflowTopicService {
 
         if (!topicService.isNamespaceOwnerOfTopic(namespace.getMetadata().getName(), errorTopic)) {
             validationErrors.add(invalidOwner("errorTopic", errorTopic));
+            return validationErrors;
+        }
+
+        if (topicService.findByName(namespace, errorTopic).isEmpty()) {
+            validationErrors.add(invalidTableflowErrorTopic(errorTopic));
         }
 
         return validationErrors;

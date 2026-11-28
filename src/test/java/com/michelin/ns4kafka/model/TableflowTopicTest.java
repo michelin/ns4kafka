@@ -43,6 +43,9 @@ class TableflowTopicTest {
         assertEquals("orders", resource.getMetadata().getName());
         assertEquals(Set.of("ICEBERG"), resource.getSpec().getTableFormats());
         assertEquals("Managed", resource.getSpec().getStorage().getKind());
+        assertEquals(604_800_000L, resource.getSpec().getRetentionMs());
+        assertEquals(
+                TableflowTopic.ErrorHandlingMode.SUSPEND, resource.getSpec().getErrorHandlingMode());
         assertEquals(resource, mapper.readValue(mapper.writeValueAsBytes(resource), TableflowTopic.class));
     }
 
@@ -58,7 +61,6 @@ class TableflowTopicTest {
                         .id("tt-test")
                         .state(TableflowTopic.TableflowTopicState.builder()
                                 .phase("PROVISIONING")
-                                .errorMessage("")
                                 .build())
                         .build())
                 .build();

@@ -49,7 +49,7 @@ public class TableflowTopicValidator extends ResourceValidator {
 
         validationConstraints.forEach((key, value) -> {
             try {
-                Object fieldValue =
+                String fieldValue =
                         switch (key) {
                             case "name" -> tableflowTopic.getMetadata().getName();
                             case "tableFormats" ->
@@ -61,11 +61,10 @@ public class TableflowTopicValidator extends ResourceValidator {
                                 Optional.ofNullable(tableflowTopic.getSpec().getStorage())
                                         .map(TableflowTopic.Storage::getKind)
                                         .orElse(null);
-                            case "retentionMs" -> tableflowTopic.getSpec().getRetentionMs();
+                            case "retentionMs" ->
+                                tableflowTopic.getSpec().getRetentionMs().toString();
                             case "errorHandlingMode" ->
-                                Optional.ofNullable(tableflowTopic.getSpec().getErrorHandlingMode())
-                                        .map(Enum::name)
-                                        .orElse(null);
+                                tableflowTopic.getSpec().getErrorHandlingMode().name();
                             default -> null;
                         };
                 value.ensureValid(key, fieldValue);

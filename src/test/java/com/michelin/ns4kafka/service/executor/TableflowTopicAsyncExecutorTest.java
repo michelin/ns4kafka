@@ -130,12 +130,30 @@ class TableflowTopicAsyncExecutorTest {
         TableflowTopicRequest.Config defaultConfig =
                 new TableflowTopicRequest.Config("604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null));
         return Stream.of(
-                Arguments.of(Set.of("ICEBERG"), 172_800_000L, null, null, defaultConfig, true),
-                Arguments.of(Set.of("ICEBERG"), null, null, null, defaultConfig, false),
-                Arguments.of(Set.of("ICEBERG"), null, TableflowTopic.ErrorHandlingMode.SKIP, null, defaultConfig, true),
                 Arguments.of(
                         Set.of("ICEBERG"),
+                        172_800_000L,
+                        TableflowTopic.ErrorHandlingMode.SUSPEND,
                         null,
+                        defaultConfig,
+                        true),
+                Arguments.of(
+                        Set.of("ICEBERG"),
+                        604_800_000L,
+                        TableflowTopic.ErrorHandlingMode.SUSPEND,
+                        null,
+                        defaultConfig,
+                        false),
+                Arguments.of(
+                        Set.of("ICEBERG"),
+                        604_800_000L,
+                        TableflowTopic.ErrorHandlingMode.SKIP,
+                        null,
+                        defaultConfig,
+                        true),
+                Arguments.of(
+                        Set.of("ICEBERG"),
+                        604_800_000L,
                         TableflowTopic.ErrorHandlingMode.LOG,
                         "ns1-dlq",
                         new TableflowTopicRequest.Config(
@@ -143,14 +161,26 @@ class TableflowTopicAsyncExecutorTest {
                         true),
                 Arguments.of(
                         Set.of("ICEBERG"),
-                        null,
+                        604_800_000L,
                         TableflowTopic.ErrorHandlingMode.SKIP,
                         "ns1-dlq",
                         new TableflowTopicRequest.Config(
                                 "604800000", new TableflowTopicRequest.ErrorHandling("SKIP", null)),
                         false),
-                Arguments.of(Set.of("ICEBERG", "DELTA"), null, null, null, defaultConfig, true),
-                Arguments.of(Set.of("iceberg"), null, null, null, defaultConfig, false));
+                Arguments.of(
+                        Set.of("ICEBERG", "DELTA"),
+                        604_800_000L,
+                        TableflowTopic.ErrorHandlingMode.SUSPEND,
+                        null,
+                        defaultConfig,
+                        true),
+                Arguments.of(
+                        Set.of("iceberg"),
+                        604_800_000L,
+                        TableflowTopic.ErrorHandlingMode.SUSPEND,
+                        null,
+                        defaultConfig,
+                        false));
     }
 
     @ParameterizedTest

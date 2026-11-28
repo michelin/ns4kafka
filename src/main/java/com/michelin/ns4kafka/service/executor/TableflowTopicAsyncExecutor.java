@@ -37,7 +37,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
@@ -154,11 +153,38 @@ public class TableflowTopicAsyncExecutor {
      * @return The error message of each Tableflow topic that could not be created, by topic name
      */
     private Mono<Map<String, String>> createTableflowTopics(List<TableflowTopic> toCreate) {
-        return applyTableflowTopics(
-                toCreate,
-                tableflowTopic ->
-                        confluentCloudClient.createTableflowTopic(managedClusterProperties.getName(), tableflowTopic),
-                "creating");
+        Map<String, String> applyErrors = new ConcurrentHashMap<>();
+
+        return Flux.fromIterable(toCreate)
+                .concatMap(tableflowTopic -> Mono.defer(() -> confluentCloudClient.createTableflowTopic(
+                                managedClusterProperties.getName(), tableflowTopic))
+                        .doOnNext(_ -> log.info(
+                                "Success creating Tableflow topic {} on cluster {}.",
+                                tableflowTopic.getMetadata().getName(),
+                                managedClusterProperties.getName()))
+                        .onErrorResume(e -> {
+                            String errorMessage = e instanceof HttpClientResponseException responseException
+                                    ? responseException
+                                            .getResponse()
+                                            .getBody(ConfluentCloudErrorResponse.class)
+                                            .filter(error -> error.errors() != null)
+                                            .map(error -> error.errors().stream()
+                                                    .map(ConfluentCloudErrorResponse.Error::detail)
+                                                    .collect(Collectors.joining(", ")))
+                                            .orElse(responseException.getMessage())
+                                    : Objects.toString(
+                                            e.getMessage(), e.getClass().getName());
+
+                            log.error(
+                                    "Error while creating Tableflow topic {} on cluster {}.",
+                                    tableflowTopic.getMetadata().getName(),
+                                    managedClusterProperties.getName(),
+                                    e);
+
+                            applyErrors.put(tableflowTopic.getMetadata().getName(), errorMessage);
+                            return Mono.empty();
+                        }))
+                .then(Mono.fromSupplier(() -> applyErrors));
     }
 
     /**
@@ -168,60 +194,38 @@ public class TableflowTopicAsyncExecutor {
      * @return The error message of each Tableflow topic that could not be updated, by topic name
      */
     private Mono<Map<String, String>> updateTableflowTopics(List<TableflowTopic> toUpdate) {
-        return applyTableflowTopics(
-                toUpdate,
-                tableflowTopic ->
-                        confluentCloudClient.updateTableflowTopic(managedClusterProperties.getName(), tableflowTopic),
-                "updating");
-    }
+        Map<String, String> applyErrors = new ConcurrentHashMap<>();
 
-    /**
-     * Apply an operation on Tableflow topics.
-     *
-     * @param tableflowTopics The Tableflow topics
-     * @param operation The operation to apply on each Tableflow topic
-     * @param action The action name used in logs
-     * @return The error message of each Tableflow topic that could not be applied, by topic name
-     */
-    private Mono<Map<String, String>> applyTableflowTopics(
-            List<TableflowTopic> tableflowTopics,
-            Function<TableflowTopic, Mono<TableflowTopicResponse>> operation,
-            String action) {
-        return Mono.defer(() -> {
-            Map<String, String> applyErrors = new ConcurrentHashMap<>();
+        return Flux.fromIterable(toUpdate)
+                .concatMap(tableflowTopic -> Mono.defer(() -> confluentCloudClient.updateTableflowTopic(
+                                managedClusterProperties.getName(), tableflowTopic))
+                        .doOnNext(_ -> log.info(
+                                "Success updating Tableflow topic {} on cluster {}.",
+                                tableflowTopic.getMetadata().getName(),
+                                managedClusterProperties.getName()))
+                        .onErrorResume(e -> {
+                            String errorMessage = e instanceof HttpClientResponseException responseException
+                                    ? responseException
+                                            .getResponse()
+                                            .getBody(ConfluentCloudErrorResponse.class)
+                                            .filter(error -> error.errors() != null)
+                                            .map(error -> error.errors().stream()
+                                                    .map(ConfluentCloudErrorResponse.Error::detail)
+                                                    .collect(Collectors.joining(", ")))
+                                            .orElse(responseException.getMessage())
+                                    : Objects.toString(
+                                            e.getMessage(), e.getClass().getName());
 
-            return Flux.fromIterable(tableflowTopics)
-                    .concatMap(tableflowTopic -> Mono.defer(() -> operation.apply(tableflowTopic))
-                            .doOnNext(_ -> log.info(
-                                    "Success {} Tableflow topic {} on cluster {}.",
-                                    action,
+                            log.error(
+                                    "Error while updating Tableflow topic {} on cluster {}.",
                                     tableflowTopic.getMetadata().getName(),
-                                    managedClusterProperties.getName()))
-                            .onErrorResume(e -> {
-                                String errorMessage = e instanceof HttpClientResponseException responseException
-                                        ? responseException
-                                                .getResponse()
-                                                .getBody(ConfluentCloudErrorResponse.class)
-                                                .filter(error -> error.errors() != null)
-                                                .map(error -> error.errors().stream()
-                                                        .map(ConfluentCloudErrorResponse.Error::detail)
-                                                        .collect(Collectors.joining(", ")))
-                                                .orElse(responseException.getMessage())
-                                        : Objects.toString(
-                                                e.getMessage(), e.getClass().getName());
+                                    managedClusterProperties.getName(),
+                                    e);
 
-                                log.error(
-                                        "Error while {} Tableflow topic {} on cluster {}.",
-                                        action,
-                                        tableflowTopic.getMetadata().getName(),
-                                        managedClusterProperties.getName(),
-                                        e);
-
-                                applyErrors.put(tableflowTopic.getMetadata().getName(), errorMessage);
-                                return Mono.empty();
-                            }))
-                    .then(Mono.fromSupplier(() -> applyErrors));
-        });
+                            applyErrors.put(tableflowTopic.getMetadata().getName(), errorMessage);
+                            return Mono.empty();
+                        }))
+                .then(Mono.fromSupplier(() -> applyErrors));
     }
 
     /**
@@ -259,16 +263,13 @@ public class TableflowTopicAsyncExecutor {
     }
 
     /**
-     * Check if a specified mutable value of a Tableflow topic differs from its Confluent Cloud configuration.
+     * Check if a mutable value of a Tableflow topic differs from its Confluent Cloud configuration.
      *
      * @param tableflowTopic The Tableflow topic
      * @param response The Confluent Cloud Tableflow topic
-     * @return True if a specified mutable value differs, false otherwise
+     * @return True if a mutable value differs, false otherwise
      */
     private boolean hasConfigChanges(TableflowTopic tableflowTopic, TableflowTopicResponse response) {
-        Long retentionMs = tableflowTopic.getSpec().getRetentionMs();
-        TableflowTopic.ErrorHandlingMode errorHandlingMode =
-                tableflowTopic.getSpec().getErrorHandlingMode();
         Optional<TableflowTopicRequest.Config> observedConfig =
                 Optional.ofNullable(response.spec().config());
         Optional<TableflowTopicRequest.ErrorHandling> observedErrorHandling =
@@ -280,19 +281,21 @@ public class TableflowTopicAsyncExecutor {
                         .equals(Optional.ofNullable(response.spec().tableFormats()).orElse(Set.of()).stream()
                                 .map(tableFormat -> tableFormat.toUpperCase(Locale.ROOT))
                                 .collect(Collectors.toSet()))
-                || (retentionMs != null
-                        && !retentionMs
-                                .toString()
-                                .equals(observedConfig
-                                        .map(TableflowTopicRequest.Config::retentionMs)
-                                        .orElse(null)))
-                || (errorHandlingMode != null
-                        && !errorHandlingMode
-                                .name()
-                                .equals(observedErrorHandling
-                                        .map(TableflowTopicRequest.ErrorHandling::mode)
-                                        .orElse(null)))
-                || (errorHandlingMode == TableflowTopic.ErrorHandlingMode.LOG
+                || !tableflowTopic
+                        .getSpec()
+                        .getRetentionMs()
+                        .toString()
+                        .equals(observedConfig
+                                .map(TableflowTopicRequest.Config::retentionMs)
+                                .orElse(null))
+                || !tableflowTopic
+                        .getSpec()
+                        .getErrorHandlingMode()
+                        .name()
+                        .equals(observedErrorHandling
+                                .map(TableflowTopicRequest.ErrorHandling::mode)
+                                .orElse(null))
+                || (tableflowTopic.getSpec().getErrorHandlingMode() == TableflowTopic.ErrorHandlingMode.LOG
                         && !Objects.equals(
                                 tableflowTopic.getSpec().getErrorTopic(),
                                 observedErrorHandling
