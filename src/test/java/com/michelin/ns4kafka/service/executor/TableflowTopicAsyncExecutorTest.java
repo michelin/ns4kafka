@@ -405,6 +405,58 @@ class TableflowTopicAsyncExecutorTest {
     }
 
     @Test
+    void shouldMarkTableflowTopicAsFailedWithConfluentErrorDetailWhenUpdateFails() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name(TOPIC_NAME)
+                        .namespace("ns1")
+                        .cluster(CLUSTER)
+                        .generation(1)
+                        .updateTimestamp(Date.from(INSTANT))
+                        .status(Resource.Metadata.Status.ofSuccess())
+                        .build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .retentionMs(172800000L)
+                        .build())
+                .build();
+
+        TableflowTopicResponse tableflowTopicResponse = TableflowTopicResponse.builder()
+                .id("tf-" + TOPIC_NAME)
+                .spec(TableflowTopicResponse.Spec.builder()
+                        .displayName(TOPIC_NAME)
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
+                        .build())
+                .status(new TableflowTopicResponse.Status("RUNNING", null))
+                .build();
+
+        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
+        when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
+        when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
+        when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
+        when(confluentCloudClient.updateTableflowTopic(CLUSTER, tableflowTopic))
+                .thenReturn(Mono.error(new HttpClientResponseException(
+                        "Bad Request",
+                        HttpResponse.badRequest(ConfluentCloudErrorResponse.builder()
+                                .errors(List.of(
+                                        new ConfluentCloudErrorResponse.Error("Bad Request: retention_ms is invalid")))
+                                .build()))));
+
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
+
+        assertTrue(tableflowTopic.isFailed());
+        assertEquals(
+                "Bad Request: retention_ms is invalid",
+                tableflowTopic.getMetadata().getStatus().getMessage());
+        verify(tableflowTopicRepository).create(tableflowTopic);
+    }
+
+    @Test
     void shouldMarkFailedTableflowTopicAsSuccessWhenAlreadyExists() {
         TableflowTopic tableflowTopic = TableflowTopic.builder()
                 .metadata(Resource.Metadata.builder()
