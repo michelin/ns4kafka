@@ -18,7 +18,13 @@
  */
 package com.michelin.ns4kafka.service;
 
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidFieldValidationAtLeast;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidImmutableValue;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidOwner;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowClusterConfiguration;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowDeltaWithManagedStorage;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopic;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopicRequired;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 
 import com.michelin.ns4kafka.model.AccessControlEntry;
@@ -29,12 +35,16 @@ import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
+import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
 import com.michelin.ns4kafka.util.RegexUtils;
+import io.micronaut.core.util.StringUtils;
 import jakarta.inject.Singleton;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -43,6 +53,10 @@ import reactor.core.scheduler.Schedulers;
 /** Service to manage Tableflow topics. */
 @Singleton
 public class TableflowTopicService {
+    private static final long MIN_RETENTION_MS = 86400000L;
+    private static final String DELTA_FORMAT = "DELTA";
+    private static final String MANAGED_STORAGE = "Managed";
+
     private final AclService aclService;
     private final TopicService topicService;
     private final ConfluentCloudClient confluentCloudClient;
@@ -180,19 +194,40 @@ public class TableflowTopicService {
                 .filter(response -> topicService
                         .findByName(namespace, response.spec().displayName())
                         .isPresent())
-                .map(response -> TableflowTopic.builder()
-                        .metadata(Resource.Metadata.builder()
-                                .name(response.spec().displayName())
-                                .build())
-                        .spec(TableflowTopic.TableflowTopicSpec.builder()
-                                .tableFormats(response.spec().tableFormats())
-                                .storage(Optional.ofNullable(response.spec().storage())
-                                        .map(storage -> TableflowTopic.Storage.builder()
-                                                .kind(storage.kind())
-                                                .build())
-                                        .orElse(null))
-                                .build())
-                        .build());
+                .map(response -> {
+                    Optional<TableflowTopicRequest.ErrorHandling> errorHandling = Optional.ofNullable(
+                                    response.spec().config())
+                            .map(TableflowTopicRequest.Config::errorHandling);
+
+                    return TableflowTopic.builder()
+                            .metadata(Resource.Metadata.builder()
+                                    .name(response.spec().displayName())
+                                    .build())
+                            .spec(TableflowTopic.TableflowTopicSpec.builder()
+                                    .tableFormats(response.spec().tableFormats())
+                                    .storage(Optional.ofNullable(response.spec().storage())
+                                            .map(storage -> TableflowTopic.Storage.builder()
+                                                    .kind(storage.kind())
+                                                    .build())
+                                            .orElse(null))
+                                    .retentionMs(
+                                            Optional.ofNullable(response.spec().config())
+                                                    .map(TableflowTopicRequest.Config::retentionMs)
+                                                    .map(Long::valueOf)
+                                                    .orElse(TableflowTopic.TableflowTopicSpec.DEFAULT_RETENTION_MS))
+                                    .errorHandlingMode(errorHandling
+                                            .map(TableflowTopicRequest.ErrorHandling::mode)
+                                            .map(TableflowTopic.ErrorHandlingMode::valueOf)
+                                            .orElse(TableflowTopic.TableflowTopicSpec.DEFAULT_ERROR_HANDLING_MODE))
+                                    .errorTopic(errorHandling
+                                            .filter(handling -> TableflowTopic.ErrorHandlingMode.LOG
+                                                    .name()
+                                                    .equals(handling.mode()))
+                                            .map(TableflowTopicRequest.ErrorHandling::target)
+                                            .orElse(null))
+                                    .build())
+                            .build();
+                });
     }
 
     /**
@@ -213,6 +248,74 @@ public class TableflowTopicService {
         }
 
         return List.of(invalidTableflowClusterConfiguration(topic));
+    }
+
+    /**
+     * Validate a Tableflow topic.
+     *
+     * @param namespace The namespace
+     * @param tableflowTopic The Tableflow topic
+     * @return The validation errors
+     */
+    public List<String> validateTableflowTopic(Namespace namespace, TableflowTopic tableflowTopic) {
+        List<String> validationErrors = new ArrayList<>();
+        if (tableflowTopic.getSpec().getRetentionMs() < MIN_RETENTION_MS) {
+            validationErrors.add(invalidFieldValidationAtLeast(
+                    "retentionMs", tableflowTopic.getSpec().getRetentionMs().toString(), MIN_RETENTION_MS));
+        }
+
+        boolean deltaFormat = tableflowTopic.getSpec().getTableFormats() != null
+                && tableflowTopic.getSpec().getTableFormats().stream().anyMatch(DELTA_FORMAT::equalsIgnoreCase);
+        boolean managedStorage = tableflowTopic.getSpec().getStorage() != null
+                && MANAGED_STORAGE.equalsIgnoreCase(
+                        tableflowTopic.getSpec().getStorage().getKind());
+
+        if (deltaFormat && managedStorage) {
+            validationErrors.add(invalidTableflowDeltaWithManagedStorage());
+        }
+
+        if (tableflowTopic.getSpec().getErrorHandlingMode() != TableflowTopic.ErrorHandlingMode.LOG) {
+            return validationErrors;
+        }
+
+        String errorTopic = tableflowTopic.getSpec().getErrorTopic();
+        if (!StringUtils.hasText(errorTopic)) {
+            validationErrors.add(invalidTableflowErrorTopicRequired());
+            return validationErrors;
+        }
+
+        if (!topicService.isNamespaceOwnerOfTopic(namespace.getMetadata().getName(), errorTopic)) {
+            validationErrors.add(invalidOwner("errorTopic", errorTopic));
+            return validationErrors;
+        }
+
+        if (topicService.findByName(namespace, errorTopic).isEmpty()) {
+            validationErrors.add(invalidTableflowErrorTopic(errorTopic));
+        }
+
+        return validationErrors;
+    }
+
+    /**
+     * Validate an existing Tableflow topic can be updated with the new given configuration.
+     *
+     * @param existingTableflowTopic The existing Tableflow topic
+     * @param newTableflowTopic The new Tableflow topic
+     * @return The validation errors
+     */
+    public List<String> validateTableflowTopicUpdate(
+            TableflowTopic existingTableflowTopic, TableflowTopic newTableflowTopic) {
+        List<String> validationErrors = new ArrayList<>();
+        TableflowTopic.TableflowTopicSpec existingSpec = existingTableflowTopic.getSpec();
+        TableflowTopic.TableflowTopicSpec newSpec = newTableflowTopic.getSpec();
+
+        if (!Objects.equals(existingSpec.getStorage(), newSpec.getStorage())) {
+            validationErrors.add(invalidImmutableValue(
+                    "storage.kind",
+                    newSpec.getStorage() == null ? null : newSpec.getStorage().getKind()));
+        }
+
+        return validationErrors;
     }
 
     /**

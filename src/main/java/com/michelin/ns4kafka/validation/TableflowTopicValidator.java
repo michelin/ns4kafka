@@ -22,6 +22,7 @@ import com.michelin.ns4kafka.model.TableflowTopic;
 import io.micronaut.serde.annotation.Serdeable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -57,9 +58,13 @@ public class TableflowTopicValidator extends ResourceValidator {
                                         : String.join(
                                                 ",", tableflowTopic.getSpec().getTableFormats());
                             case "storage.kind" ->
-                                tableflowTopic.getSpec().getStorage() == null
-                                        ? null
-                                        : tableflowTopic.getSpec().getStorage().getKind();
+                                Optional.ofNullable(tableflowTopic.getSpec().getStorage())
+                                        .map(TableflowTopic.Storage::getKind)
+                                        .orElse(null);
+                            case "retentionMs" ->
+                                tableflowTopic.getSpec().getRetentionMs().toString();
+                            case "errorHandlingMode" ->
+                                tableflowTopic.getSpec().getErrorHandlingMode().name();
                             default -> null;
                         };
                 value.ensureValid(key, fieldValue);

@@ -27,6 +27,7 @@ import com.michelin.ns4kafka.model.AuditLog;
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource;
 import com.michelin.ns4kafka.model.TableflowTopic;
+import com.michelin.ns4kafka.model.TableflowTopic.TableflowTopicSpec;
 import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.TableflowTopicService;
@@ -108,13 +109,28 @@ public class TableflowTopicController extends NamespacedResourceController {
             @QueryValue(defaultValue = "false") boolean dryrun) {
         Namespace ns = getNamespace(namespace);
 
-        String topic = tableflowTopic.getMetadata().getName();
-        if (!topicService.isNamespaceOwnerOfTopic(namespace, topic)) {
-            return Mono.error(new ResourceValidationException(tableflowTopic, invalidOwner(topic)));
-        }
-
         List<String> validationErrors = new ArrayList<>();
         List<String> validationWarnings = new ArrayList<>();
+
+        if (!topicService.isNamespaceOwnerOfTopic(
+                namespace, tableflowTopic.getMetadata().getName())) {
+            validationErrors.add(invalidOwner(tableflowTopic.getMetadata().getName()));
+        }
+
+        Optional<Topic> existingTopic =
+                topicService.findByName(ns, tableflowTopic.getMetadata().getName());
+        if (existingTopic.isEmpty()) {
+            validationErrors.add(
+                    invalidTableflowSourceTopic(tableflowTopic.getMetadata().getName()));
+        }
+
+        validationErrors.addAll(tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
+
+        Optional<TableflowTopic> existingTableflowTopic = tableflowTopicService.findByName(
+                ns, tableflowTopic.getMetadata().getName());
+        TableflowTopicSpec existingSpec =
+                existingTableflowTopic.map(TableflowTopic::getSpec).orElse(null);
+
         if (ns.getSpec().getTableflowTopicValidator() != null) {
             ValidationResult validationResult =
                     ns.getSpec().getTableflowTopicValidator().validate(tableflowTopic);
@@ -122,12 +138,10 @@ public class TableflowTopicController extends NamespacedResourceController {
             validationWarnings.addAll(validationResult.warnings());
         }
 
-        validationErrors.addAll(tableflowTopicService.validateConfiguration(ns, topic));
-
-        Optional<Topic> existingTopic = topicService.findByName(ns, topic);
-        if (existingTopic.isEmpty()) {
-            validationErrors.add(invalidTableflowSourceTopic(topic));
-        }
+        existingTableflowTopic.ifPresent(existing ->
+                validationErrors.addAll(tableflowTopicService.validateTableflowTopicUpdate(existing, tableflowTopic)));
+        validationErrors.addAll(tableflowTopicService.validateConfiguration(
+                ns, tableflowTopic.getMetadata().getName()));
 
         if (!validationErrors.isEmpty()) {
             return Mono.error(new ResourceValidationException(tableflowTopic, validationErrors));
@@ -142,33 +156,24 @@ public class TableflowTopicController extends NamespacedResourceController {
                         throw new ResourceValidationException(tableflowTopic, errors);
                     }
 
-                    Optional<TableflowTopic> existingTableflowTopic = tableflowTopicService.findByName(ns, topic);
-                    if (existingTableflowTopic.isPresent()
-                            && !existingTableflowTopic.get().getSpec().equals(tableflowTopic.getSpec())) {
-                        throw new ResourceValidationException(
-                                tableflowTopic, "Updating Tableflow configuration is not supported yet.");
-                    }
-
                     assignResourceMetadata(tableflowTopic, ns, existingTableflowTopic.orElse(null));
 
-                    if (existingTableflowTopic.isPresent()) {
+                    if (existingTableflowTopic.isPresent()
+                            && existingTableflowTopic.get().equals(tableflowTopic)) {
                         return formatHttpResponse(
                                 existingTableflowTopic.get(), ApplyStatus.UNCHANGED, validationWarnings);
                     }
 
+                    ApplyStatus status = existingSpec == null ? ApplyStatus.CREATED : ApplyStatus.CHANGED;
                     if (dryrun) {
-                        return formatHttpResponse(tableflowTopic, ApplyStatus.CREATED, validationWarnings);
+                        return formatHttpResponse(tableflowTopic, status, validationWarnings);
                     }
 
-                    TableflowTopic createdTableflowTopic = tableflowTopicService.create(tableflowTopic);
+                    TableflowTopic appliedTableflowTopic = tableflowTopicService.create(tableflowTopic);
                     sendEventLog(
-                            createdTableflowTopic,
-                            ApplyStatus.CREATED,
-                            null,
-                            createdTableflowTopic.getSpec(),
-                            EMPTY_STRING);
+                            appliedTableflowTopic, status, existingSpec, appliedTableflowTopic.getSpec(), EMPTY_STRING);
 
-                    return formatHttpResponse(createdTableflowTopic, ApplyStatus.CREATED, validationWarnings);
+                    return formatHttpResponse(appliedTableflowTopic, status, validationWarnings);
                 });
     }
 

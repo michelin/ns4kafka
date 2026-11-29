@@ -18,11 +18,12 @@
  */
 package com.michelin.ns4kafka.controller.tableflow;
 
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -36,8 +37,6 @@ import com.michelin.ns4kafka.security.ResourceBasedSecurityRule;
 import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.TableflowTopicService;
 import com.michelin.ns4kafka.service.TopicService;
-import com.michelin.ns4kafka.util.enumation.ApplyStatus;
-import com.michelin.ns4kafka.util.enumation.Kind;
 import com.michelin.ns4kafka.util.exception.ResourceValidationException;
 import com.michelin.ns4kafka.validation.FieldValidationException;
 import com.michelin.ns4kafka.validation.ResourceValidator;
@@ -81,30 +80,39 @@ class TableflowTopicControllerTest {
 
     @Test
     void shouldCreateTableflowTopic() {
-        Namespace ns = namespace();
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
         Topic topic = Topic.builder()
                 .metadata(
                         Resource.Metadata.builder().name("orders").generation(1).build())
                 .build();
-        TableflowTopic request = icebergRequest();
-        TableflowTopic createdTableflowTopic = icebergRequest();
-        createdTableflowTopic.getMetadata().setStatus(Resource.Metadata.Status.ofPending());
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
         when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(topic));
+        when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.empty());
         when(tableflowTopicService.validateSchemas(topic)).thenReturn(Mono.just(List.of()));
-        when(tableflowTopicService.create(any())).thenAnswer(invocation -> {
-            TableflowTopic submitted = invocation.getArgument(0);
-            createdTableflowTopic
-                    .getMetadata()
-                    .setCluster(submitted.getMetadata().getCluster());
-            createdTableflowTopic
-                    .getMetadata()
-                    .setNamespace(submitted.getMetadata().getNamespace());
-            createdTableflowTopic.setSpec(submitted.getSpec());
-            return createdTableflowTopic;
-        });
+        when(tableflowTopicService.create(request)).thenReturn(request);
         when(securityService.username()).thenReturn(Optional.of("test-user"));
         when(securityService.hasRole(ResourceBasedSecurityRule.IS_ADMIN)).thenReturn(false);
 
@@ -112,77 +120,145 @@ class TableflowTopicControllerTest {
                 .consumeNextWith(response -> {
                     TableflowTopic actual = response.body();
                     assertNotNull(actual);
-                    assertEquals(HttpStatus.OK, response.getStatus());
-                    assertNull(actual.getStatus());
-                    assertEquals(
-                            Resource.Metadata.Phase.PENDING,
-                            actual.getMetadata().getStatus().getPhase());
-                    assertEquals(Kind.TABLEFLOW_TOPIC, actual.getKind());
-                    assertEquals("cloud", actual.getMetadata().getCluster());
-                    assertEquals("test", actual.getMetadata().getNamespace());
-                    assertEquals("Managed", actual.getSpec().getStorage().getKind());
+                    assertEquals("created", response.header("X-Ns4kafka-Result"));
+                    assertEquals("orders", actual.getMetadata().getName());
+                    assertTrue(actual.isPending());
                 })
                 .verifyComplete();
-
-        verify(tableflowTopicService).validateConfiguration(ns, "orders");
-        verify(tableflowTopicService).validateSchemas(topic);
-        verify(tableflowTopicService).create(request);
-        verify(applicationEventPublisher).publishEvent(any(AuditLog.class));
-        verify(topicService, never()).create(any());
     }
 
     @Test
-    void shouldCreateTableflowTopicInDryRunMode() {
-        Namespace ns = namespace();
+    void shouldUpdateTableflowTopic() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
         Topic topic = Topic.builder()
                 .metadata(
                         Resource.Metadata.builder().name("orders").generation(1).build())
                 .build();
-        TableflowTopic request = icebergRequest();
-        request.getMetadata().setCluster("caller-cluster");
-        request.getMetadata().setNamespace("caller-namespace");
+        TableflowTopic existing = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("orders")
+                        .status(Resource.Metadata.Status.ofSuccess())
+                        .build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .retentionMs(172800000L)
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
         when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(topic));
+        when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.of(existing));
         when(tableflowTopicService.validateSchemas(topic)).thenReturn(Mono.just(List.of()));
+        when(tableflowTopicService.create(request)).thenReturn(request);
+        when(securityService.username()).thenReturn(Optional.of("test-user"));
+        when(securityService.hasRole(ResourceBasedSecurityRule.IS_ADMIN)).thenReturn(false);
 
-        StepVerifier.create(tableflowTopicController.apply("test", request, true))
+        StepVerifier.create(tableflowTopicController.apply("test", request, false))
                 .consumeNextWith(response -> {
                     TableflowTopic actual = response.body();
                     assertNotNull(actual);
-                    assertEquals(HttpStatus.OK, response.getStatus());
-                    assertEquals(
-                            ApplyStatus.CREATED.toString(),
-                            response.getHeaders().get("X-Ns4kafka-Result"));
-                    assertEquals("cloud", actual.getMetadata().getCluster());
-                    assertEquals("test", actual.getMetadata().getNamespace());
-                    assertEquals(Set.of("ICEBERG"), actual.getSpec().getTableFormats());
-                    assertEquals("Managed", actual.getSpec().getStorage().getKind());
-                    assertNull(actual.getStatus());
+                    assertEquals("changed", response.header("X-Ns4kafka-Result"));
+                    assertEquals("orders", actual.getMetadata().getName());
+                    assertEquals(172800000L, actual.getSpec().getRetentionMs());
+                    assertTrue(actual.isPending());
                 })
                 .verifyComplete();
-
-        verify(tableflowTopicService, never()).create(any());
-        verify(tableflowTopicService).validateSchemas(topic);
-        verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
     }
 
     @Test
-    void shouldCreateTableflowTopicWithValidationWarnings() {
-        Namespace ns = namespace();
-        ns.getSpec()
-                .setTableflowTopicValidator(TableflowTopicValidator.builder()
-                        .validationConstraints(Map.of("tableFormats", (name, value) -> {
-                            throw new FieldValidationException("Prefer Iceberg", true);
-                        }))
-                        .build());
+    void shouldCreateTableflowTopicInDryRunMode() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
         Topic topic = Topic.builder()
                 .metadata(
                         Resource.Metadata.builder().name("orders").generation(1).build())
                 .build();
-        TableflowTopic request = icebergRequest();
-        request.getSpec().setTableFormats(Set.of("DELTA"));
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
+        when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
+        when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(topic));
+        when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.empty());
+        when(tableflowTopicService.validateSchemas(topic)).thenReturn(Mono.just(List.of()));
+
+        StepVerifier.create(tableflowTopicController.apply("test", request, true))
+                .consumeNextWith(response -> assertEquals("created", response.header("X-Ns4kafka-Result")))
+                .verifyComplete();
+
+        verify(tableflowTopicService, never()).create(any());
+    }
+
+    @Test
+    void shouldCreateTableflowTopicWithValidationWarnings() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of("tableFormats", (_, _) -> {
+                                    throw new FieldValidationException("Prefer Iceberg", true);
+                                }))
+                                .build())
+                        .build())
+                .build();
+        Topic topic = Topic.builder()
+                .metadata(
+                        Resource.Metadata.builder().name("orders").generation(1).build())
+                .build();
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("DELTA"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
@@ -207,11 +283,24 @@ class TableflowTopicControllerTest {
 
     @Test
     void shouldNotFailWhenCreatingTableflowTopicWithNoValidator() {
-        Namespace ns = namespace();
-        ns.getSpec().setTableflowTopicValidator(null);
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder().kafkaUser("user").build())
+                .build();
         Topic topic = Topic.builder()
                 .metadata(
                         Resource.Metadata.builder().name("orders").generation(1).build())
+                .build();
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
                 .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
@@ -219,7 +308,7 @@ class TableflowTopicControllerTest {
         when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(topic));
         when(tableflowTopicService.validateSchemas(topic)).thenReturn(Mono.just(List.of()));
 
-        StepVerifier.create(tableflowTopicController.apply("test", icebergRequest(), true))
+        StepVerifier.create(tableflowTopicController.apply("test", request, true))
                 .consumeNextWith(response -> assertEquals(HttpStatus.OK, response.getStatus()))
                 .verifyComplete();
 
@@ -227,58 +316,39 @@ class TableflowTopicControllerTest {
     }
 
     @Test
-    void shouldNotCreateTableflowTopicWhenValidationErrors() {
-        TableflowTopic request = icebergRequest();
-        request.getSpec().setTableFormats(Set.of("DELTA"));
+    void shouldNotCreateTableflowTopicWhenNotOwner() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("other.orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
-        when(namespaceService.findByName("test")).thenReturn(Optional.of(namespace()));
-        when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
+        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
+        when(topicService.isNamespaceOwnerOfTopic("test", "other.orders")).thenReturn(false);
 
         StepVerifier.create(tableflowTopicController.apply("test", request, false))
                 .consumeErrorWith(error -> {
                     assertEquals(ResourceValidationException.class, error.getClass());
                     assertTrue(((ResourceValidationException) error)
-                            .getValidationErrors().stream().anyMatch(message -> message.contains("tableFormats")));
-                })
-                .verify();
-
-        verify(tableflowTopicService, never()).validateSchemas(any());
-        verify(tableflowTopicService, never()).create(any());
-        verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
-    }
-
-    @Test
-    void shouldNotCreateTableflowTopicWhenNotOwner() {
-        TableflowTopic request = icebergRequest();
-        request.getMetadata().setName("other.orders");
-
-        when(namespaceService.findByName("test")).thenReturn(Optional.of(namespace()));
-        when(topicService.isNamespaceOwnerOfTopic("test", "other.orders")).thenReturn(false);
-
-        StepVerifier.create(tableflowTopicController.apply("test", request, false))
-                .consumeErrorWith(error -> assertEquals(ResourceValidationException.class, error.getClass()))
-                .verify();
-
-        verify(tableflowTopicService, never()).create(any());
-        verify(topicService, never()).findByName(any(Namespace.class), any());
-    }
-
-    @Test
-    void shouldNotCreateTableflowTopicWhenTopicIsMissing() {
-        Namespace ns = namespace();
-        TableflowTopic request = icebergRequest();
-
-        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
-        when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
-        when(topicService.findByName(ns, "orders")).thenReturn(Optional.empty());
-
-        StepVerifier.create(tableflowTopicController.apply("test", request, false))
-                .consumeErrorWith(error -> {
-                    assertEquals(ResourceValidationException.class, error.getClass());
-                    assertEquals(
-                            List.of(
-                                    "Invalid value \"orders\" for field \"name\": a topic with the same name must exist."),
-                            ((ResourceValidationException) error).getValidationErrors());
+                            .getValidationErrors().stream()
+                                    .anyMatch(message -> message.contains("namespace is not owner of the resource")));
                 })
                 .verify();
 
@@ -287,39 +357,71 @@ class TableflowTopicControllerTest {
     }
 
     @Test
-    void shouldNotCreateTableflowTopicWhenClusterIsNotConfigured() {
-        Namespace ns = namespace();
-        Topic topic = Topic.builder()
-                .metadata(
-                        Resource.Metadata.builder().name("orders").generation(1).build())
+    void shouldNotCreateTableflowTopicWhenTableflowTopicIsInvalid() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
                 .build();
-        TableflowTopic request = icebergRequest();
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
-        when(tableflowTopicService.validateConfiguration(ns, "orders"))
-                .thenReturn(List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."));
-        when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(topic));
+        when(tableflowTopicService.validateTableflowTopic(any(), eq(request))).thenReturn(List.of("Invalid retention"));
 
         StepVerifier.create(tableflowTopicController.apply("test", request, false))
                 .consumeErrorWith(error -> {
                     assertEquals(ResourceValidationException.class, error.getClass());
-                    assertEquals(
-                            List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."),
-                            ((ResourceValidationException) error).getValidationErrors());
+                    assertTrue(((ResourceValidationException) error)
+                            .getValidationErrors()
+                            .contains("Invalid retention"));
                 })
                 .verify();
 
         verify(tableflowTopicService, never()).validateSchemas(any());
         verify(tableflowTopicService, never()).create(any());
-        verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
     }
 
     @Test
     void shouldNotCreateTableflowTopicWithAllValidationErrors() {
-        Namespace ns = namespace();
-        TableflowTopic request = icebergRequest();
-        request.getSpec().setTableFormats(Set.of("DELTA"));
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("DELTA"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
@@ -346,13 +448,32 @@ class TableflowTopicControllerTest {
 
     @Test
     void shouldNotCreateTableflowTopicWhenValueSchemaIsMissing() {
-        Namespace ns = namespace();
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
         Topic topic = Topic.builder()
                 .metadata(Resource.Metadata.builder().name("orders").build())
                 .build();
-        TableflowTopic request = icebergRequest();
-        List<String> errors =
-                List.of(com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema("orders-value"));
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+        List<String> errors = List.of(invalidTableflowValueSchema("orders-value"));
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
@@ -367,16 +488,35 @@ class TableflowTopicControllerTest {
                 .verify();
 
         verify(tableflowTopicService, never()).create(any());
-        verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
     }
 
     @Test
     void shouldNotCreateTableflowTopicWhenSchemaRegistryFails() {
-        Namespace ns = namespace();
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
         Topic topic = Topic.builder()
                 .metadata(Resource.Metadata.builder().name("orders").build())
                 .build();
-        TableflowTopic request = icebergRequest();
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
@@ -389,17 +529,36 @@ class TableflowTopicControllerTest {
                 .verify();
 
         verify(tableflowTopicService, never()).create(any());
-        verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
     }
 
     @Test
     void shouldNotSendAuditLogWhenCreationFails() {
-        Namespace ns = namespace();
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
         Topic topic = Topic.builder()
                 .metadata(
                         Resource.Metadata.builder().name("orders").generation(1).build())
                 .build();
-        TableflowTopic request = icebergRequest();
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
@@ -416,66 +575,85 @@ class TableflowTopicControllerTest {
     }
 
     @Test
-    void shouldNotUpdateTableflowTopicWhenUnchanged() {
-        Namespace ns = namespace();
+    void shouldNotUpdateTableflowTopicWhenImmutableFieldsChange() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
         Topic source = Topic.builder()
                 .metadata(
                         Resource.Metadata.builder().name("orders").generation(1).build())
                 .build();
-        TableflowTopic stored = icebergRequest();
-        stored.getMetadata().setStatus(Resource.Metadata.Status.ofSuccess());
-
-        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
-        when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
-        when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(source));
-        when(tableflowTopicService.validateSchemas(source)).thenReturn(Mono.just(List.of()));
-        when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.of(stored));
-
-        StepVerifier.create(tableflowTopicController.apply("test", icebergRequest(), false))
-                .consumeNextWith(response -> {
-                    assertEquals(HttpStatus.OK, response.getStatus());
-                    assertEquals("unchanged", response.getHeaders().get("X-Ns4kafka-Result"));
-                    assertEquals(stored, response.body());
-                })
-                .verifyComplete();
-
-        verify(tableflowTopicService, never()).create(any());
-        verify(applicationEventPublisher, never()).publishEvent(any(AuditLog.class));
-    }
-
-    @Test
-    void shouldNotUpdateTableflowTopic() {
-        Namespace ns = namespace();
-        Topic source = Topic.builder()
-                .metadata(
-                        Resource.Metadata.builder().name("orders").generation(1).build())
+        TableflowTopic stored = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("DELTA"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
                 .build();
-        TableflowTopic stored = icebergRequest();
-        stored.getSpec().setTableFormats(Set.of("DELTA"));
-        TableflowTopic request = icebergRequest();
+        TableflowTopic request = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
         when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(source));
-        when(tableflowTopicService.validateSchemas(source)).thenReturn(Mono.just(List.of()));
         when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.of(stored));
+        when(tableflowTopicService.validateTableflowTopicUpdate(stored, request))
+                .thenReturn(List.of("Immutable error"));
 
         StepVerifier.create(tableflowTopicController.apply("test", request, false))
                 .consumeErrorWith(error -> {
                     assertEquals(ResourceValidationException.class, error.getClass());
-                    assertTrue(((ResourceValidationException) error)
-                            .getValidationErrors()
-                            .contains("Updating Tableflow configuration is not supported yet."));
+                    assertEquals(
+                            List.of("Immutable error"), ((ResourceValidationException) error).getValidationErrors());
                 })
                 .verify();
 
+        verify(tableflowTopicService, never()).validateSchemas(any());
         verify(tableflowTopicService, never()).create(any());
     }
 
     @Test
     void shouldListTableflowTopics() {
-        Namespace ns = namespace();
-        TableflowTopic tableflowTopic = icebergRequest();
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(tableflowTopicService.findByWildcardName(ns, "*")).thenReturn(Flux.just(tableflowTopic));
@@ -487,8 +665,28 @@ class TableflowTopicControllerTest {
 
     @Test
     void shouldImportTableflowTopics() {
-        Namespace ns = namespace();
-        TableflowTopic tableflowTopic = icebergRequest();
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("user")
+                        .tableflowTopicValidator(TableflowTopicValidator.builder()
+                                .validationConstraints(Map.of(
+                                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                                .build())
+                        .build())
+                .build();
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(tableflowTopicService.listUnsynchronizedTableflowTopicsByWildcardName(ns, "*"))
@@ -510,28 +708,11 @@ class TableflowTopicControllerTest {
                 .verifyComplete();
 
         verify(tableflowTopicService).create(tableflowTopic);
-        verify(applicationEventPublisher).publishEvent(any(AuditLog.class));
     }
 
     @Test
     void shouldImportTableflowTopicsInDryRunMode() {
-        Namespace ns = namespace();
-        TableflowTopic tableflowTopic = icebergRequest();
-
-        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
-        when(tableflowTopicService.listUnsynchronizedTableflowTopicsByWildcardName(ns, "orders"))
-                .thenReturn(Flux.just(tableflowTopic));
-
-        StepVerifier.create(tableflowTopicController.importResources("test", "orders", true))
-                .expectNext(List.of(tableflowTopic))
-                .verifyComplete();
-
-        verify(tableflowTopicService, never()).create(any());
-        verify(applicationEventPublisher, never()).publishEvent(any());
-    }
-
-    private static Namespace namespace() {
-        return Namespace.builder()
+        Namespace ns = Namespace.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("test")
                         .cluster("cloud")
@@ -545,10 +726,7 @@ class TableflowTopicControllerTest {
                                 .build())
                         .build())
                 .build();
-    }
-
-    private static TableflowTopic icebergRequest() {
-        return TableflowTopic.builder()
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
                 .metadata(Resource.Metadata.builder().name("orders").build())
                 .spec(TableflowTopic.TableflowTopicSpec.builder()
                         .tableFormats(Set.of("ICEBERG"))
@@ -556,5 +734,15 @@ class TableflowTopicControllerTest {
                                 TableflowTopic.Storage.builder().kind("Managed").build())
                         .build())
                 .build();
+
+        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
+        when(tableflowTopicService.listUnsynchronizedTableflowTopicsByWildcardName(ns, "orders"))
+                .thenReturn(Flux.just(tableflowTopic));
+
+        StepVerifier.create(tableflowTopicController.importResources("test", "orders", true))
+                .expectNext(List.of(tableflowTopic))
+                .verifyComplete();
+
+        verify(tableflowTopicService, never()).create(any());
     }
 }

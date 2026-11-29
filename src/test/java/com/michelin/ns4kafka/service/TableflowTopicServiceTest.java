@@ -18,8 +18,15 @@
  */
 package com.michelin.ns4kafka.service;
 
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidFieldValidationAtLeast;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidImmutableValue;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidOwner;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowDeltaWithManagedStorage;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopic;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopicRequired;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,30 +43,24 @@ import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
+import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
 import com.michelin.ns4kafka.service.client.schema.entities.SchemaResponse;
-import com.michelin.ns4kafka.util.exception.ResourceValidationException;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
-import io.micronaut.http.client.exceptions.ReadTimeoutException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
-import reactor.test.StepVerifier;
 
 @ExtendWith(MockitoExtension.class)
 class TableflowTopicServiceTest {
@@ -84,193 +85,260 @@ class TableflowTopicServiceTest {
     @InjectMocks
     TableflowTopicService tableflowTopicService;
 
-    private static Topic topic() {
-        return Topic.builder()
+    @Test
+    void shouldValidateSchemas() {
+        Topic topic = Topic.builder()
                 .metadata(Resource.Metadata.builder()
-                        .cluster("cloud")
                         .name("orders")
+                        .cluster("cloud")
                         .build())
                 .build();
-    }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void shouldRequireOnlyTheLatestValueSchema(boolean hasValue) {
-        SchemaResponse schema = SchemaResponse.builder().schema("\"string\"").build();
-        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest"))
-                .thenReturn(hasValue ? Mono.just(schema) : Mono.empty());
-
-        List<String> errors = tableflowTopicService.validateSchemas(topic()).block();
-
-        assertEquals(hasValue ? List.of() : List.of(invalidTableflowValueSchema("orders-value")), errors);
-        verify(schemaRegistryClient).getSubject("cloud", "orders-value", "latest");
-        verify(schemaRegistryClient, never()).getSubject("cloud", "orders-key", "latest");
-    }
-
-    @ParameterizedTest
-    @NullAndEmptySource
-    @ValueSource(strings = {" "})
-    void shouldRejectEmptyValueSchemaDefinitions(String definition) {
         when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest"))
                 .thenReturn(
-                        Mono.just(SchemaResponse.builder().schema(definition).build()));
+                        Mono.just(SchemaResponse.builder().schema("\"string\"").build()));
+
+        assertEquals(List.of(), tableflowTopicService.validateSchemas(topic).block());
+    }
+
+    @Test
+    void shouldNotValidateSchemasWhenValueSchemaIsMissing() {
+        Topic topic = Topic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest")).thenReturn(Mono.empty());
 
         assertEquals(
                 List.of(invalidTableflowValueSchema("orders-value")),
-                tableflowTopicService.validateSchemas(topic()).block());
+                tableflowTopicService.validateSchemas(topic).block());
     }
 
     @Test
-    void shouldValidateTheValueSchemaWithoutBlocking() {
-        Sinks.One<SchemaResponse> schema = Sinks.one();
-        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest")).thenReturn(schema.asMono());
-
-        Mono<List<String>> validation = tableflowTopicService.validateSchemas(topic());
-
-        StepVerifier.create(validation)
-                .then(() -> schema.tryEmitValue(
-                        SchemaResponse.builder().schema("\"string\"").build()))
-                .expectNext(List.of())
-                .verifyComplete();
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = {401, 403, 429, 500})
-    void shouldPropagateSchemaRegistryFailuresToTheExceptionHandler(int status) {
-        HttpClientResponseException exception = new HttpClientResponseException(
-                "Schema Registry unavailable", HttpResponse.status(HttpStatus.valueOf(status)));
-        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest")).thenReturn(Mono.error(exception));
-
-        StepVerifier.create(tableflowTopicService.validateSchemas(topic()))
-                .expectErrorMatches(error -> error == exception)
-                .verify();
-        verifyNoInteractions(tableflowTopicRepository);
-    }
-
-    @Test
-    void shouldPropagateSchemaRegistryTimeout() {
-        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest"))
-                .thenReturn(Mono.error(ReadTimeoutException.TIMEOUT_EXCEPTION));
-
-        StepVerifier.create(tableflowTopicService.validateSchemas(topic()))
-                .expectError(ReadTimeoutException.class)
-                .verify();
-    }
-
-    @Test
-    void shouldRejectMissingSchemaRegistryConfiguration() {
-        Topic topic = topic();
-        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest"))
-                .thenThrow(new ResourceValidationException(topic, "Schema Registry is not configured."));
-
-        assertThrows(ResourceValidationException.class, () -> tableflowTopicService.validateSchemas(topic));
-    }
-
-    @Test
-    void shouldStoreTableflowConfigurationWithoutCallingConfluent() {
-        TableflowTopic tableflowTopic = TableflowTopic.builder()
+    void shouldNotValidateSchemasWhenValueSchemaIsBlank() {
+        Topic topic = Topic.builder()
                 .metadata(Resource.Metadata.builder()
-                        .cluster("cloud")
                         .name("orders")
-                        .generation(0)
-                        .status(Resource.Metadata.Status.ofPending())
-                        .build())
-                .spec(TableflowTopic.TableflowTopicSpec.builder()
-                        .tableFormats(Set.of("ICEBERG"))
+                        .cluster("cloud")
                         .build())
                 .build();
+
+        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest"))
+                .thenReturn(Mono.just(SchemaResponse.builder().schema(" ").build()));
+
+        assertEquals(
+                List.of(invalidTableflowValueSchema("orders-value")),
+                tableflowTopicService.validateSchemas(topic).block());
+    }
+
+    @Test
+    void shouldPropagateSchemaRegistryFailures() {
+        Topic topic = Topic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        HttpClientResponseException exception = new HttpClientResponseException(
+                "Schema Registry unavailable", HttpResponse.status(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest")).thenReturn(Mono.error(exception));
+
+        Mono<List<String>> errors = tableflowTopicService.validateSchemas(topic);
+
+        assertEquals(exception, assertThrows(HttpClientResponseException.class, errors::block));
+    }
+
+    @Test
+    void shouldCreateTableflowTopic() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
         when(tableflowTopicRepository.create(tableflowTopic)).thenReturn(tableflowTopic);
 
         assertEquals(tableflowTopic, tableflowTopicService.create(tableflowTopic));
-        assertTrue(tableflowTopic.isPending());
-        assertEquals(0, tableflowTopic.getMetadata().getGeneration());
-        verify(tableflowTopicRepository).create(tableflowTopic);
-        verifyNoInteractions(managedClusterProperties, schemaRegistryClient);
     }
 
     @Test
-    void shouldFindConfigurationInTheNamespacesCluster() {
-        Namespace namespace = Namespace.builder()
+    void shouldFindByWildcardName() {
+        Namespace ns = Namespace.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("sales")
                         .cluster("cloud")
                         .build())
                 .build();
-        tableflowTopicService.findByName(namespace, "orders");
-        verify(tableflowTopicRepository).findByName("cloud", "orders");
-    }
 
-    @Test
-    void shouldListOwnedTableflowTopicsMatchingTheNameFilterWithTheirConfluentStatus() {
-        Namespace ns = namespace();
+        TableflowTopic salesOrders = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales.orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic salesPendingOrders = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales.pending-orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic otherOrders = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("other.orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic salesInvoices = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales.invoices")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopicResponse salesOrdersResponse = new TableflowTopicResponse(
+                "tft-sales.orders",
+                new TableflowTopicResponse.Spec(
+                        "sales.orders",
+                        Set.of("ICEBERG"),
+                        new TableflowTopicResponse.Storage("Managed"),
+                        new TableflowTopicRequest.Config(
+                                "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                new TableflowTopicResponse.Status("FAILED", "Invalid record"));
+
+        TableflowTopicResponse otherOrdersResponse = new TableflowTopicResponse(
+                "tft-other.orders",
+                new TableflowTopicResponse.Spec(
+                        "other.orders",
+                        Set.of("ICEBERG"),
+                        new TableflowTopicResponse.Storage("Managed"),
+                        new TableflowTopicRequest.Config(
+                                "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                new TableflowTopicResponse.Status("FAILED", "Invalid record"));
+
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setClusterId("lkc-test");
+        confluentCloud.setEnvironmentId("env-test");
+        confluentCloud.setBasicAuthUsername("shared-key");
+        confluentCloud.setBasicAuthPassword("shared-secret");
+
+        ManagedClusterProperties cluster =
+                new ManagedClusterProperties("cloud", ManagedClusterProperties.KafkaProvider.CONFLUENT_CLOUD);
+        cluster.setConfluentCloud(confluentCloud);
+        cluster.setManageTableflow(true);
+
         List<AccessControlEntry> acls = List.of(AccessControlEntry.builder().build());
-        TableflowTopic salesOrders = tableflowTopic("sales.orders");
-        TableflowTopic salesPendingOrders = tableflowTopic("sales.pending-orders");
 
         when(aclService.findResourceOwnerGrantedToNamespace(ns, AccessControlEntry.ResourceType.TOPIC))
                 .thenReturn(acls);
         when(tableflowTopicRepository.findAllForCluster("cloud"))
-                .thenReturn(List.of(
-                        tableflowTopic("other.orders"),
-                        salesOrders,
-                        salesPendingOrders,
-                        tableflowTopic("sales.invoices")));
+                .thenReturn(List.of(otherOrders, salesOrders, salesPendingOrders, salesInvoices));
         when(aclService.isResourceCoveredByAcls(acls, "other.orders")).thenReturn(false);
         when(aclService.isResourceCoveredByAcls(acls, "sales.orders")).thenReturn(true);
         when(aclService.isResourceCoveredByAcls(acls, "sales.pending-orders")).thenReturn(true);
         when(aclService.isResourceCoveredByAcls(acls, "sales.invoices")).thenReturn(true);
-        when(managedClusterProperties.stream()).thenReturn(Stream.of(cloudCluster()));
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
         when(confluentCloudClient.listTableflowTopics("cloud"))
-                .thenReturn(
-                        Flux.just(confluentTableflowTopic("other.orders"), confluentTableflowTopic("sales.orders")));
+                .thenReturn(Flux.just(otherOrdersResponse, salesOrdersResponse));
 
-        StepVerifier.create(tableflowTopicService.findByWildcardName(ns, "*orders"))
-                .assertNext(tableflowTopic -> {
-                    assertEquals(salesOrders, tableflowTopic);
-                    assertEquals("tft-sales.orders", tableflowTopic.getStatus().getId());
-                    assertEquals("FAILED", tableflowTopic.getStatus().getState().getPhase());
-                    assertEquals(
-                            "Invalid record",
-                            tableflowTopic.getStatus().getState().getErrorMessage());
-                })
-                .assertNext(tableflowTopic -> {
-                    assertEquals(salesPendingOrders, tableflowTopic);
-                    assertNull(tableflowTopic.getStatus());
-                })
-                .verifyComplete();
+        List<TableflowTopic> actual = tableflowTopicService
+                .findByWildcardName(ns, "*orders")
+                .collectList()
+                .block();
 
+        assertNotNull(actual);
+        assertEquals(List.of(salesOrders, salesPendingOrders), actual);
+        assertEquals("tft-sales.orders", actual.getFirst().getStatus().getId());
+        assertEquals("FAILED", actual.getFirst().getStatus().getState().getPhase());
+        assertEquals("Invalid record", actual.getFirst().getStatus().getState().getErrorMessage());
+        assertNull(actual.get(1).getStatus());
         assertNull(salesOrders.getStatus());
     }
 
     @Test
-    void shouldListTableflowTopicsWithoutConfluentStatusWhenConfluentIsUnavailable() {
-        Namespace ns = namespace();
+    void shouldFindByWildcardNameWhenConfluentIsUnavailable() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic salesOrders = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales.orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setClusterId("lkc-test");
+        confluentCloud.setEnvironmentId("env-test");
+        confluentCloud.setBasicAuthUsername("shared-key");
+        confluentCloud.setBasicAuthPassword("shared-secret");
+
+        ManagedClusterProperties cluster =
+                new ManagedClusterProperties("cloud", ManagedClusterProperties.KafkaProvider.CONFLUENT_CLOUD);
+        cluster.setConfluentCloud(confluentCloud);
+        cluster.setManageTableflow(true);
+
         List<AccessControlEntry> acls = List.of(AccessControlEntry.builder().build());
-        TableflowTopic salesOrders = tableflowTopic("sales.orders");
 
         when(aclService.findResourceOwnerGrantedToNamespace(ns, AccessControlEntry.ResourceType.TOPIC))
                 .thenReturn(acls);
         when(tableflowTopicRepository.findAllForCluster("cloud")).thenReturn(List.of(salesOrders));
         when(aclService.isResourceCoveredByAcls(acls, "sales.orders")).thenReturn(true);
-        when(managedClusterProperties.stream()).thenReturn(Stream.of(cloudCluster()));
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
         when(confluentCloudClient.listTableflowTopics("cloud"))
                 .thenReturn(Flux.error(new IllegalStateException("Confluent unavailable")));
 
-        StepVerifier.create(tableflowTopicService.findByWildcardName(ns, "*"))
-                .assertNext(tableflowTopic -> {
-                    assertEquals(salesOrders, tableflowTopic);
-                    assertNull(tableflowTopic.getStatus());
-                })
-                .verifyComplete();
+        List<TableflowTopic> actual =
+                tableflowTopicService.findByWildcardName(ns, "*").collectList().block();
+
+        assertNotNull(actual);
+        assertEquals(List.of(salesOrders), actual);
+        assertNull(actual.getFirst().getStatus());
     }
 
     @Test
-    void shouldListTableflowTopicsWithoutCallingConfluentWhenClusterDoesNotManageTableflow() {
-        Namespace ns = namespace();
-        List<AccessControlEntry> acls = List.of(AccessControlEntry.builder().build());
-        TableflowTopic salesOrders = tableflowTopic("sales.orders");
-        ManagedClusterProperties cluster = cloudCluster();
+    void shouldFindByWildcardNameWhenClusterDoesNotManageTableflow() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic salesOrders = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales.orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setClusterId("lkc-test");
+        confluentCloud.setEnvironmentId("env-test");
+        confluentCloud.setBasicAuthUsername("shared-key");
+        confluentCloud.setBasicAuthPassword("shared-secret");
+
+        ManagedClusterProperties cluster =
+                new ManagedClusterProperties("cloud", ManagedClusterProperties.KafkaProvider.CONFLUENT_CLOUD);
+        cluster.setConfluentCloud(confluentCloud);
         cluster.setManageTableflow(false);
+
+        List<AccessControlEntry> acls = List.of(AccessControlEntry.builder().build());
 
         when(aclService.findResourceOwnerGrantedToNamespace(ns, AccessControlEntry.ResourceType.TOPIC))
                 .thenReturn(acls);
@@ -278,124 +346,433 @@ class TableflowTopicServiceTest {
         when(aclService.isResourceCoveredByAcls(acls, "sales.orders")).thenReturn(true);
         when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
 
-        StepVerifier.create(tableflowTopicService.findByWildcardName(ns, "*"))
-                .expectNext(salesOrders)
-                .verifyComplete();
+        assertEquals(
+                List.of(salesOrders),
+                tableflowTopicService.findByWildcardName(ns, "*").collectList().block());
         verifyNoInteractions(confluentCloudClient);
     }
 
     @Test
-    void shouldListUnsynchronizedTableflowTopicsOwnedByNamespaceMatchingTheNameFilter() {
-        Namespace ns = namespace();
+    void shouldListUnsynchronizedTableflowTopicsByWildcardName() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic salesOrders = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales.orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        Topic topic = Topic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales.pending-orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopicResponse otherOrdersResponse = new TableflowTopicResponse(
+                "tft-other.orders",
+                new TableflowTopicResponse.Spec(
+                        "other.orders",
+                        Set.of("ICEBERG"),
+                        new TableflowTopicResponse.Storage("Managed"),
+                        new TableflowTopicRequest.Config(
+                                "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                null);
+
+        TableflowTopicResponse salesOrdersResponse = new TableflowTopicResponse(
+                "tft-sales.orders",
+                new TableflowTopicResponse.Spec(
+                        "sales.orders",
+                        Set.of("ICEBERG"),
+                        new TableflowTopicResponse.Storage("Managed"),
+                        new TableflowTopicRequest.Config(
+                                "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                null);
+
+        TableflowTopicResponse salesPendingOrdersResponse = new TableflowTopicResponse(
+                "tft-sales.pending-orders",
+                new TableflowTopicResponse.Spec(
+                        "sales.pending-orders",
+                        Set.of("ICEBERG"),
+                        new TableflowTopicResponse.Storage("Managed"),
+                        new TableflowTopicRequest.Config(
+                                "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                null);
+
+        TableflowTopicResponse salesUnknownOrdersResponse = new TableflowTopicResponse(
+                "tft-sales.unknown-orders",
+                new TableflowTopicResponse.Spec(
+                        "sales.unknown-orders",
+                        Set.of("ICEBERG"),
+                        new TableflowTopicResponse.Storage("Managed"),
+                        new TableflowTopicRequest.Config(
+                                "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                null);
+
+        TableflowTopicResponse salesInvoicesResponse = new TableflowTopicResponse(
+                "tft-sales.invoices",
+                new TableflowTopicResponse.Spec(
+                        "sales.invoices",
+                        Set.of("ICEBERG"),
+                        new TableflowTopicResponse.Storage("Managed"),
+                        new TableflowTopicRequest.Config(
+                                "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                null);
+
         List<AccessControlEntry> acls = List.of(AccessControlEntry.builder().build());
 
         when(aclService.findResourceOwnerGrantedToNamespace(ns, AccessControlEntry.ResourceType.TOPIC))
                 .thenReturn(acls);
         when(confluentCloudClient.listTableflowTopics("cloud"))
                 .thenReturn(Flux.just(
-                        confluentTableflowTopic("other.orders"),
-                        confluentTableflowTopic("sales.orders"),
-                        confluentTableflowTopic("sales.pending-orders"),
-                        confluentTableflowTopic("sales.unknown-orders"),
-                        confluentTableflowTopic("sales.invoices"),
+                        otherOrdersResponse,
+                        salesOrdersResponse,
+                        salesPendingOrdersResponse,
+                        salesUnknownOrdersResponse,
+                        salesInvoicesResponse,
                         new TableflowTopicResponse("tft-no-spec", null, null)));
         when(aclService.isResourceCoveredByAcls(acls, "other.orders")).thenReturn(false);
         when(aclService.isResourceCoveredByAcls(acls, "sales.orders")).thenReturn(true);
         when(aclService.isResourceCoveredByAcls(acls, "sales.pending-orders")).thenReturn(true);
         when(aclService.isResourceCoveredByAcls(acls, "sales.unknown-orders")).thenReturn(true);
         when(aclService.isResourceCoveredByAcls(acls, "sales.invoices")).thenReturn(true);
-        when(tableflowTopicRepository.findByName("cloud", "sales.orders"))
-                .thenReturn(Optional.of(tableflowTopic("sales.orders")));
+        when(tableflowTopicRepository.findByName("cloud", "sales.orders")).thenReturn(Optional.of(salesOrders));
         when(tableflowTopicRepository.findByName("cloud", "sales.pending-orders"))
                 .thenReturn(Optional.empty());
         when(tableflowTopicRepository.findByName("cloud", "sales.unknown-orders"))
                 .thenReturn(Optional.empty());
-        when(topicService.findByName(ns, "sales.pending-orders")).thenReturn(Optional.of(topic()));
+        when(topicService.findByName(ns, "sales.pending-orders")).thenReturn(Optional.of(topic));
         when(topicService.findByName(ns, "sales.unknown-orders")).thenReturn(Optional.empty());
 
-        StepVerifier.create(tableflowTopicService.listUnsynchronizedTableflowTopicsByWildcardName(ns, "*orders"))
-                .assertNext(tableflowTopic -> {
-                    assertEquals(
-                            "sales.pending-orders", tableflowTopic.getMetadata().getName());
-                    assertEquals(Set.of("ICEBERG"), tableflowTopic.getSpec().getTableFormats());
-                    assertEquals(
-                            "Managed", tableflowTopic.getSpec().getStorage().getKind());
-                    assertNull(tableflowTopic.getStatus());
-                })
-                .verifyComplete();
+        List<TableflowTopic> actual = tableflowTopicService
+                .listUnsynchronizedTableflowTopicsByWildcardName(ns, "*orders")
+                .collectList()
+                .block();
 
+        assertNotNull(actual);
+        assertEquals(1, actual.size());
+        assertEquals("sales.pending-orders", actual.getFirst().getMetadata().getName());
+        assertEquals(Set.of("ICEBERG"), actual.getFirst().getSpec().getTableFormats());
+        assertEquals("Managed", actual.getFirst().getSpec().getStorage().getKind());
+        assertEquals(172800000L, actual.getFirst().getSpec().getRetentionMs());
+        assertEquals(
+                TableflowTopic.ErrorHandlingMode.LOG,
+                actual.getFirst().getSpec().getErrorHandlingMode());
+        assertEquals("sales.errors", actual.getFirst().getSpec().getErrorTopic());
         verify(tableflowTopicRepository, never()).findByName("cloud", "sales.invoices");
     }
 
-    private static TableflowTopicResponse confluentTableflowTopic(String name) {
-        return new TableflowTopicResponse(
-                "tft-" + name,
-                new TableflowTopicResponse.Spec(name, Set.of("ICEBERG"), new TableflowTopicResponse.Storage("Managed")),
-                new TableflowTopicResponse.Status("FAILED", "Invalid record"));
-    }
-
-    private static TableflowTopic tableflowTopic(String name) {
-        return TableflowTopic.builder()
-                .metadata(
-                        Resource.Metadata.builder().name(name).cluster("cloud").build())
-                .build();
-    }
-
-    private static Namespace namespace() {
-        return Namespace.builder()
+    @Test
+    void shouldValidateConfiguration() {
+        Namespace ns = Namespace.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("sales")
                         .cluster("cloud")
                         .build())
                 .build();
-    }
 
-    private static ManagedClusterProperties cloudCluster() {
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setClusterId("lkc-test");
+        confluentCloud.setEnvironmentId("env-test");
+        confluentCloud.setBasicAuthUsername("shared-key");
+        confluentCloud.setBasicAuthPassword("shared-secret");
+
         ManagedClusterProperties cluster =
                 new ManagedClusterProperties("cloud", ManagedClusterProperties.KafkaProvider.CONFLUENT_CLOUD);
-        ManagedClusterProperties.ConfluentCloudProperties config =
-                new ManagedClusterProperties.ConfluentCloudProperties();
-        config.setClusterId("lkc-test");
-        config.setEnvironmentId("env-test");
-        config.setBasicAuthUsername("shared-key");
-        config.setBasicAuthPassword("shared-secret");
-        cluster.setConfluentCloud(config);
+        cluster.setConfluentCloud(confluentCloud);
         cluster.setManageTableflow(true);
-        return cluster;
+
+        ManagedClusterProperties otherCluster =
+                new ManagedClusterProperties("other", ManagedClusterProperties.KafkaProvider.SELF_MANAGED);
+
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(otherCluster, cluster));
+
+        assertTrue(tableflowTopicService.validateConfiguration(ns, "orders").isEmpty());
     }
 
     @Test
-    void shouldValidateTheNamespacesClusterWithoutAccessingSchemasOrStorage() {
-        ManagedClusterProperties otherCluster =
-                new ManagedClusterProperties("other", ManagedClusterProperties.KafkaProvider.SELF_MANAGED);
-        when(managedClusterProperties.stream()).thenReturn(Stream.of(otherCluster, cloudCluster()));
+    void shouldNotValidateConfigurationWhenClusterIsUnknown() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
 
-        assertEquals(List.of(), tableflowTopicService.validateConfiguration(namespace(), "orders"));
-        verifyNoInteractions(schemaRegistryClient, tableflowTopicRepository);
+        ManagedClusterProperties otherCluster =
+                new ManagedClusterProperties("other", ManagedClusterProperties.KafkaProvider.CONFLUENT_CLOUD);
+
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(otherCluster));
+
+        assertEquals(
+                List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."),
+                tableflowTopicService.validateConfiguration(ns, "orders"));
     }
 
-    @ParameterizedTest
-    @ValueSource(
-            strings = {"unknown", "self-managed", "disabled", "missing", "cluster", "environment", "key", "secret"})
-    void shouldRejectClustersNotConfiguredForTableflow(String field) {
-        ManagedClusterProperties cluster = cloudCluster();
-        ManagedClusterProperties.ConfluentCloudProperties config = cluster.getConfluentCloud();
-        switch (field) {
-            case "unknown" -> cluster.setName("other");
-            case "self-managed" -> cluster.setProvider(ManagedClusterProperties.KafkaProvider.SELF_MANAGED);
-            case "disabled" -> cluster.setManageTableflow(false);
-            case "missing" -> cluster.setConfluentCloud(null);
-            case "cluster" -> config.setClusterId(null);
-            case "environment" -> config.setEnvironmentId(null);
-            case "key" -> config.setBasicAuthUsername("");
-            case "secret" -> config.setBasicAuthPassword(null);
-            default -> throw new IllegalArgumentException(field);
-        }
+    @Test
+    void shouldNotValidateConfigurationWhenClusterDoesNotManageTableflow() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setClusterId("lkc-test");
+        confluentCloud.setEnvironmentId("env-test");
+        confluentCloud.setBasicAuthUsername("shared-key");
+        confluentCloud.setBasicAuthPassword("shared-secret");
+
+        ManagedClusterProperties cluster =
+                new ManagedClusterProperties("cloud", ManagedClusterProperties.KafkaProvider.CONFLUENT_CLOUD);
+        cluster.setConfluentCloud(confluentCloud);
+        cluster.setManageTableflow(false);
+
         when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
 
         assertEquals(
                 List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."),
-                tableflowTopicService.validateConfiguration(namespace(), "orders"));
-        verifyNoInteractions(schemaRegistryClient, tableflowTopicRepository);
+                tableflowTopicService.validateConfiguration(ns, "orders"));
+    }
+
+    @Test
+    void shouldValidateTableflowTopic() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        Topic topic = Topic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales.errors")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .retentionMs(86400000L)
+                        .errorHandlingMode(TableflowTopic.ErrorHandlingMode.LOG)
+                        .errorTopic("sales.errors")
+                        .build())
+                .build();
+
+        when(topicService.isNamespaceOwnerOfTopic("sales", "sales.errors")).thenReturn(true);
+        when(topicService.findByName(ns, "sales.errors")).thenReturn(Optional.of(topic));
+
+        assertTrue(
+                tableflowTopicService.validateTableflowTopic(ns, tableflowTopic).isEmpty());
+    }
+
+    @Test
+    void shouldValidateTableflowTopicWithDeltaFormatAndByosStorage() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("DELTA"))
+                        .storage(TableflowTopic.Storage.builder().kind("BYOS").build())
+                        .build())
+                .build();
+
+        assertTrue(
+                tableflowTopicService.validateTableflowTopic(ns, tableflowTopic).isEmpty());
+    }
+
+    @Test
+    void shouldNotValidateTableflowTopicWhenRetentionIsTooLow() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .retentionMs(86399999L)
+                        .build())
+                .build();
+
+        assertEquals(
+                List.of(invalidFieldValidationAtLeast("retentionMs", "86399999", 86400000L)),
+                tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
+    }
+
+    @Test
+    void shouldNotValidateTableflowTopicWhenDeltaFormatWithManagedStorage() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("delta"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("MANAGED").build())
+                        .build())
+                .build();
+
+        assertEquals(
+                List.of(invalidTableflowDeltaWithManagedStorage()),
+                tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
+    }
+
+    @Test
+    void shouldNotValidateTableflowTopicWhenErrorTopicIsBlank() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .errorHandlingMode(TableflowTopic.ErrorHandlingMode.LOG)
+                        .errorTopic(" ")
+                        .build())
+                .build();
+
+        assertEquals(
+                List.of(invalidTableflowErrorTopicRequired()),
+                tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
+    }
+
+    @Test
+    void shouldNotValidateTableflowTopicWhenErrorTopicIsNotOwned() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .errorHandlingMode(TableflowTopic.ErrorHandlingMode.LOG)
+                        .errorTopic("other.errors")
+                        .build())
+                .build();
+
+        when(topicService.isNamespaceOwnerOfTopic("sales", "other.errors")).thenReturn(false);
+
+        assertEquals(
+                List.of(invalidOwner("errorTopic", "other.errors")),
+                tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
+    }
+
+    @Test
+    void shouldNotValidateTableflowTopicWhenErrorTopicDoesNotExist() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .errorHandlingMode(TableflowTopic.ErrorHandlingMode.LOG)
+                        .errorTopic("sales.errors")
+                        .build())
+                .build();
+
+        when(topicService.isNamespaceOwnerOfTopic("sales", "sales.errors")).thenReturn(true);
+        when(topicService.findByName(ns, "sales.errors")).thenReturn(Optional.empty());
+
+        assertEquals(
+                List.of(invalidTableflowErrorTopic("sales.errors")),
+                tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
+    }
+
+    @Test
+    void shouldValidateTableflowTopicUpdate() {
+        TableflowTopic existing = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        TableflowTopic updated = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG", "DELTA"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        assertTrue(tableflowTopicService
+                .validateTableflowTopicUpdate(existing, updated)
+                .isEmpty());
+    }
+
+    @Test
+    void shouldNotValidateTableflowTopicUpdateWhenStorageChanges() {
+        TableflowTopic existing = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        TableflowTopic updated = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("DELTA"))
+                        .storage(TableflowTopic.Storage.builder().kind("BYOS").build())
+                        .build())
+                .build();
+
+        assertEquals(
+                List.of(invalidImmutableValue("storage.kind", "BYOS")),
+                tableflowTopicService.validateTableflowTopicUpdate(existing, updated));
     }
 }

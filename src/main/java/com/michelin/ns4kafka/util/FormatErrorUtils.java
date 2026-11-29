@@ -641,6 +641,34 @@ public class FormatErrorUtils {
     }
 
     /**
+     * Invalid Tableflow table format, DELTA is not supported with Managed storage.
+     *
+     * @return The error message
+     */
+    public static String invalidTableflowDeltaWithManagedStorage() {
+        return INVALID_FIELD.formatted("DELTA", "tableFormats", "DELTA is not supported with Managed storage");
+    }
+
+    /**
+     * Invalid Tableflow error topic, the topic must exist.
+     *
+     * @param errorTopic The error topic name
+     * @return The error message
+     */
+    public static String invalidTableflowErrorTopic(String errorTopic) {
+        return INVALID_FIELD.formatted(errorTopic, "errorTopic", "the topic must exist");
+    }
+
+    /**
+     * Invalid Tableflow error topic, required when the error handling mode is LOG.
+     *
+     * @return The error message
+     */
+    public static String invalidTableflowErrorTopicRequired() {
+        return INVALID_EMPTY_FIELD.formatted("errorTopic", "value must not be empty when errorHandlingMode is LOG");
+    }
+
+    /**
      * Invalid Tableflow cluster configuration.
      *
      * @param topic The source topic name

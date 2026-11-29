@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -32,6 +33,7 @@ import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.ConfluentCloudErrorResponse;
+import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
@@ -41,14 +43,17 @@ import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.test.StepVerifier;
 
 @ExtendWith(MockitoExtension.class)
 class TableflowTopicAsyncExecutorTest {
@@ -69,10 +74,10 @@ class TableflowTopicAsyncExecutorTest {
     TableflowTopicAsyncExecutor tableflowTopicAsyncExecutor;
 
     @Test
-    void shouldNotSynchronizeWhenTableflowIsNotManaged() {
+    void shouldNotSynchronizeTableflowTopicsWhenClusterDoesNotManageTableflow() {
         when(managedClusterProperties.isManageTableflow()).thenReturn(false);
 
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        tableflowTopicAsyncExecutor.run().block();
 
         verifyNoInteractions(tableflowTopicRepository, confluentCloudClient);
     }
@@ -105,7 +110,6 @@ class TableflowTopicAsyncExecutorTest {
                 .status(new TableflowTopicResponse.Status("PENDING", null))
                 .build();
 
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
         when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
         when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
@@ -113,28 +117,38 @@ class TableflowTopicAsyncExecutorTest {
         when(confluentCloudClient.createTableflowTopic(CLUSTER, tableflowTopic))
                 .thenReturn(Mono.just(tableflowTopicResponse));
 
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
         assertTrue(tableflowTopic.isSuccess());
         assertEquals(1, tableflowTopic.getMetadata().getGeneration());
         verify(tableflowTopicRepository).create(tableflowTopic);
     }
 
-    @Test
-    void shouldMarkTableflowTopicAsSuccessWhenAlreadyExists() {
+    @ParameterizedTest
+    @MethodSource("mutableConfigurations")
+    void shouldUpdateTableflowTopicOnlyWhenMutableConfigurationDiffers(
+            Set<String> tableFormats,
+            Long retentionMs,
+            TableflowTopic.ErrorHandlingMode errorHandlingMode,
+            String errorTopic,
+            TableflowTopicRequest.Config observedConfig,
+            boolean expectUpdate) {
         TableflowTopic tableflowTopic = TableflowTopic.builder()
                 .metadata(Resource.Metadata.builder()
                         .name(TOPIC_NAME)
                         .namespace("ns1")
                         .cluster(CLUSTER)
-                        .generation(0)
+                        .generation(1)
                         .updateTimestamp(Date.from(INSTANT))
-                        .status(Resource.Metadata.Status.ofPending())
+                        .status(Resource.Metadata.Status.ofSuccess())
                         .build())
                 .spec(TableflowTopic.TableflowTopicSpec.builder()
-                        .tableFormats(Set.of("ICEBERG"))
+                        .tableFormats(tableFormats)
                         .storage(
                                 TableflowTopic.Storage.builder().kind("Managed").build())
+                        .retentionMs(retentionMs)
+                        .errorHandlingMode(errorHandlingMode)
+                        .errorTopic(errorTopic)
                         .build())
                 .build();
 
@@ -144,22 +158,24 @@ class TableflowTopicAsyncExecutorTest {
                         .displayName(TOPIC_NAME)
                         .tableFormats(Set.of("ICEBERG"))
                         .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(observedConfig)
                         .build())
                 .status(new TableflowTopicResponse.Status("RUNNING", null))
                 .build();
 
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
         when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
-        when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
         when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
+        if (expectUpdate) {
+            when(confluentCloudClient.updateTableflowTopic(CLUSTER, tableflowTopic))
+                    .thenReturn(Mono.just(tableflowTopicResponse));
+        }
 
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
-        assertTrue(tableflowTopic.isSuccess());
-        assertEquals(1, tableflowTopic.getMetadata().getGeneration());
-        verify(tableflowTopicRepository).create(tableflowTopic);
+        verify(confluentCloudClient, times(expectUpdate ? 1 : 0)).updateTableflowTopic(CLUSTER, tableflowTopic);
         verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
+        verify(tableflowTopicRepository, never()).create(any());
     }
 
     @Test
@@ -180,7 +196,6 @@ class TableflowTopicAsyncExecutorTest {
                         .build())
                 .build();
 
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
         when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
         when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
@@ -189,7 +204,7 @@ class TableflowTopicAsyncExecutorTest {
                 .thenReturn(Mono.error(new HttpClientResponseException(
                         "Internal error", HttpResponse.status(HttpStatus.SERVICE_UNAVAILABLE))));
 
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
         assertTrue(tableflowTopic.isFailed());
         assertEquals("Internal error", tableflowTopic.getMetadata().getStatus().getMessage());
@@ -214,7 +229,6 @@ class TableflowTopicAsyncExecutorTest {
                         .build())
                 .build();
 
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
         when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
         when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
@@ -227,7 +241,7 @@ class TableflowTopicAsyncExecutorTest {
                                         "Bad Request: delta table format is not supported with managed storage")))
                                 .build()))));
 
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
         assertTrue(tableflowTopic.isFailed());
         assertEquals(
@@ -237,99 +251,16 @@ class TableflowTopicAsyncExecutorTest {
     }
 
     @Test
-    void shouldMarkTableflowTopicAsFailedWhenConfigurationDiffers() {
-        TableflowTopic tableflowTopic = TableflowTopic.builder()
-                .metadata(Resource.Metadata.builder()
-                        .name(TOPIC_NAME)
-                        .namespace("ns1")
-                        .cluster(CLUSTER)
-                        .generation(0)
-                        .updateTimestamp(Date.from(INSTANT))
-                        .status(Resource.Metadata.Status.ofPending())
-                        .build())
-                .spec(TableflowTopic.TableflowTopicSpec.builder()
-                        .tableFormats(Set.of("ICEBERG"))
-                        .storage(
-                                TableflowTopic.Storage.builder().kind("Managed").build())
-                        .build())
-                .build();
-
-        TableflowTopicResponse tableflowTopicResponse = TableflowTopicResponse.builder()
-                .id("tf-" + TOPIC_NAME)
-                .spec(TableflowTopicResponse.Spec.builder()
-                        .displayName(TOPIC_NAME)
-                        .tableFormats(Set.of("DELTA"))
-                        .storage(new TableflowTopicResponse.Storage("Managed"))
-                        .build())
-                .status(new TableflowTopicResponse.Status("RUNNING", null))
-                .build();
-
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
-        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
-        when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
-        when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
-        when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
-
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
-
-        assertTrue(tableflowTopic.isFailed());
-        assertEquals(
-                "The existing Confluent Tableflow configuration differs from the requested configuration. Updates are not supported yet.",
-                tableflowTopic.getMetadata().getStatus().getMessage());
-        verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
-    }
-
-    @Test
-    void shouldNotSynchronizeWhenListingFails() {
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
+    void shouldNotSynchronizeTableflowTopicsWhenListingFails() {
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
         when(confluentCloudClient.listTableflowTopics(CLUSTER))
                 .thenReturn(Flux.error(
                         new HttpClientResponseException("Forbidden", HttpResponse.status(HttpStatus.FORBIDDEN))));
 
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
         verifyNoInteractions(tableflowTopicRepository);
         verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
-    }
-
-    @Test
-    void shouldNotUpdateStatusWhenUnchanged() {
-        TableflowTopic tableflowTopic = TableflowTopic.builder()
-                .metadata(Resource.Metadata.builder()
-                        .name(TOPIC_NAME)
-                        .namespace("ns1")
-                        .cluster(CLUSTER)
-                        .generation(1)
-                        .updateTimestamp(Date.from(INSTANT))
-                        .status(Resource.Metadata.Status.ofSuccess())
-                        .build())
-                .spec(TableflowTopic.TableflowTopicSpec.builder()
-                        .tableFormats(Set.of("ICEBERG"))
-                        .storage(
-                                TableflowTopic.Storage.builder().kind("Managed").build())
-                        .build())
-                .build();
-
-        TableflowTopicResponse tableflowTopicResponse = TableflowTopicResponse.builder()
-                .id("tf-" + TOPIC_NAME)
-                .spec(TableflowTopicResponse.Spec.builder()
-                        .displayName(TOPIC_NAME)
-                        .tableFormats(Set.of("ICEBERG"))
-                        .storage(new TableflowTopicResponse.Storage("Managed"))
-                        .build())
-                .status(new TableflowTopicResponse.Status("RUNNING", null))
-                .build();
-
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
-        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
-        when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
-        when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
-
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
-
-        assertEquals(1, tableflowTopic.getMetadata().getGeneration());
-        verify(tableflowTopicRepository, never()).create(any());
     }
 
     @Test
@@ -356,17 +287,18 @@ class TableflowTopicAsyncExecutorTest {
                         .displayName(TOPIC_NAME)
                         .tableFormats(Set.of("ICEBERG"))
                         .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
                         .build())
                 .status(new TableflowTopicResponse.Status("RUNNING", null))
                 .build();
 
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
         when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
         when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.empty());
         when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
 
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
         verify(tableflowTopicRepository, never()).create(any());
     }
@@ -411,41 +343,217 @@ class TableflowTopicAsyncExecutorTest {
                         .displayName(TOPIC_NAME)
                         .tableFormats(Set.of("ICEBERG"))
                         .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
                         .build())
                 .status(new TableflowTopicResponse.Status("RUNNING", null))
                 .build();
 
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
         when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
         when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(reappliedTableflowTopic));
         when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
 
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
         verify(tableflowTopicRepository, never()).create(any());
     }
 
     @Test
-    void shouldNotSynchronizeUnmanagedTableflowTopics() {
+    void shouldMarkTableflowTopicAsFailedWhenUpdateFails() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name(TOPIC_NAME)
+                        .namespace("ns1")
+                        .cluster(CLUSTER)
+                        .generation(1)
+                        .updateTimestamp(Date.from(INSTANT))
+                        .status(Resource.Metadata.Status.ofSuccess())
+                        .build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG", "DELTA"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
         TableflowTopicResponse tableflowTopicResponse = TableflowTopicResponse.builder()
-                .id("tf-unmanaged")
+                .id("tf-" + TOPIC_NAME)
                 .spec(TableflowTopicResponse.Spec.builder()
-                        .displayName("unmanaged")
+                        .displayName(TOPIC_NAME)
                         .tableFormats(Set.of("ICEBERG"))
                         .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
                         .build())
                 .status(new TableflowTopicResponse.Status("RUNNING", null))
                 .build();
 
-        when(managedClusterProperties.isManageTableflow()).thenReturn(true);
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
-        when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of());
+        when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
+        when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
+        when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
+        when(confluentCloudClient.updateTableflowTopic(CLUSTER, tableflowTopic))
+                .thenReturn(Mono.error(new RuntimeException("update error")));
+
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
+
+        assertTrue(tableflowTopic.isFailed());
+        assertEquals("update error", tableflowTopic.getMetadata().getStatus().getMessage());
+        assertEquals(1, tableflowTopic.getMetadata().getGeneration());
+        verify(tableflowTopicRepository).create(tableflowTopic);
+    }
+
+    @Test
+    void shouldMarkTableflowTopicAsFailedWithConfluentErrorDetailWhenUpdateFails() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name(TOPIC_NAME)
+                        .namespace("ns1")
+                        .cluster(CLUSTER)
+                        .generation(1)
+                        .updateTimestamp(Date.from(INSTANT))
+                        .status(Resource.Metadata.Status.ofSuccess())
+                        .build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .retentionMs(172800000L)
+                        .build())
+                .build();
+
+        TableflowTopicResponse tableflowTopicResponse = TableflowTopicResponse.builder()
+                .id("tf-" + TOPIC_NAME)
+                .spec(TableflowTopicResponse.Spec.builder()
+                        .displayName(TOPIC_NAME)
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
+                        .build())
+                .status(new TableflowTopicResponse.Status("RUNNING", null))
+                .build();
+
+        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
+        when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
+        when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
+        when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
+        when(confluentCloudClient.updateTableflowTopic(CLUSTER, tableflowTopic))
+                .thenReturn(Mono.error(new HttpClientResponseException(
+                        "Bad Request",
+                        HttpResponse.badRequest(ConfluentCloudErrorResponse.builder()
+                                .errors(List.of(
+                                        new ConfluentCloudErrorResponse.Error("Bad Request: retention_ms is invalid")))
+                                .build()))));
+
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
+
+        assertTrue(tableflowTopic.isFailed());
+        assertEquals(
+                "Bad Request: retention_ms is invalid",
+                tableflowTopic.getMetadata().getStatus().getMessage());
+        verify(tableflowTopicRepository).create(tableflowTopic);
+    }
+
+    @Test
+    void shouldMarkFailedTableflowTopicAsSuccessWhenAlreadyExists() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name(TOPIC_NAME)
+                        .namespace("ns1")
+                        .cluster(CLUSTER)
+                        .generation(0)
+                        .updateTimestamp(Date.from(INSTANT))
+                        .status(Resource.Metadata.Status.ofFailed("error"))
+                        .build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        TableflowTopicResponse tableflowTopicResponse = TableflowTopicResponse.builder()
+                .id("tf-" + TOPIC_NAME)
+                .spec(TableflowTopicResponse.Spec.builder()
+                        .displayName(TOPIC_NAME)
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
+                        .build())
+                .status(new TableflowTopicResponse.Status("RUNNING", null))
+                .build();
+
+        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
+        when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
+        when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
         when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
 
-        StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
+        tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
-        verify(tableflowTopicRepository, never()).create(any());
+        assertTrue(tableflowTopic.isSuccess());
+        assertEquals(1, tableflowTopic.getMetadata().getGeneration());
         verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
+        verify(confluentCloudClient, never()).updateTableflowTopic(any(), any());
+        verify(tableflowTopicRepository).create(tableflowTopic);
+    }
+
+    static Stream<Arguments> mutableConfigurations() {
+        TableflowTopicRequest.Config defaultConfig =
+                new TableflowTopicRequest.Config("604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null));
+        return Stream.of(
+                Arguments.of(
+                        Set.of("ICEBERG"),
+                        172800000L,
+                        TableflowTopic.ErrorHandlingMode.SUSPEND,
+                        null,
+                        defaultConfig,
+                        true),
+                Arguments.of(
+                        Set.of("ICEBERG"),
+                        604800000L,
+                        TableflowTopic.ErrorHandlingMode.SUSPEND,
+                        null,
+                        defaultConfig,
+                        false),
+                Arguments.of(
+                        Set.of("ICEBERG"),
+                        604800000L,
+                        TableflowTopic.ErrorHandlingMode.SKIP,
+                        null,
+                        defaultConfig,
+                        true),
+                Arguments.of(
+                        Set.of("ICEBERG"),
+                        604800000L,
+                        TableflowTopic.ErrorHandlingMode.LOG,
+                        "ns1-dlq",
+                        new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("LOG", "error_log")),
+                        true),
+                Arguments.of(
+                        Set.of("ICEBERG"),
+                        604800000L,
+                        TableflowTopic.ErrorHandlingMode.SKIP,
+                        "ns1-dlq",
+                        new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SKIP", null)),
+                        false),
+                Arguments.of(
+                        Set.of("ICEBERG", "DELTA"),
+                        604800000L,
+                        TableflowTopic.ErrorHandlingMode.SUSPEND,
+                        null,
+                        defaultConfig,
+                        true),
+                Arguments.of(
+                        Set.of("iceberg"),
+                        604800000L,
+                        TableflowTopic.ErrorHandlingMode.SUSPEND,
+                        null,
+                        defaultConfig,
+                        false));
     }
 }

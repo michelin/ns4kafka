@@ -7,3 +7,5 @@ spec:
   - "ICEBERG"
   storage:
     kind: "Managed"
+  retentionMs: 345600000
+  errorHandlingMode: "SUSPEND"

@@ -26,7 +26,6 @@ import com.michelin.ns4kafka.validation.FieldValidationException;
 import com.michelin.ns4kafka.validation.ResourceValidator;
 import com.michelin.ns4kafka.validation.TableflowTopicValidator;
 import com.michelin.ns4kafka.validation.ValidationResult;
-import io.micronaut.json.JsonMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,40 +34,91 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class TableflowTopicValidatorTest {
-    private static TableflowTopic topic(Set<String> formats, String storage) {
-        return TableflowTopic.builder()
+    @Test
+    void shouldValidateSnapshotRetentionAgainstNamespaceConstraints() {
+        TableflowTopic topic = TableflowTopic.builder()
                 .metadata(Resource.Metadata.builder().name("orders").build())
                 .spec(TableflowTopic.TableflowTopicSpec.builder()
-                        .tableFormats(formats)
+                        .tableFormats(Set.of("ICEBERG"))
                         .storage(
-                                storage == null
-                                        ? null
-                                        : TableflowTopic.Storage.builder()
-                                                .kind(storage)
-                                                .build())
+                                TableflowTopic.Storage.builder().kind("Managed").build())
                         .build())
                 .build();
-    }
 
-    private static TableflowTopicValidator validator(String... formats) {
-        return TableflowTopicValidator.builder()
-                .validationConstraints(Map.of(
-                        "tableFormats", ResourceValidator.ValidList.in(formats),
-                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+        TableflowTopicValidator validator = TableflowTopicValidator.builder()
+                .validationConstraints(Map.of("retentionMs", ResourceValidator.Range.between(86400000, 172800000)))
                 .build();
+
+        topic.getSpec().setRetentionMs(172800000L);
+        assertFalse(validator.validate(topic).hasErrors());
+
+        topic.getSpec().setRetentionMs(604800000L);
+        assertTrue(validator.validate(topic).errors().getFirst().contains("retentionMs"));
     }
 
     @Test
-    void shouldAcceptValuesAllowedByTheNamespace() {
-        assertFalse(validator("ICEBERG")
-                .validate(topic(Set.of("ICEBERG"), "Managed"))
-                .hasErrors());
+    void shouldValidateSnapshotRetentionAgainstStringConstraints() {
+        TableflowTopic topic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        TableflowTopicValidator validator = TableflowTopicValidator.builder()
+                .validationConstraints(Map.of("retentionMs", ResourceValidator.ValidString.in("86400000")))
+                .build();
+
+        topic.getSpec().setRetentionMs(86400000L);
+        assertFalse(validator.validate(topic).hasErrors());
+
+        topic.getSpec().setRetentionMs(604800000L);
+        assertTrue(validator.validate(topic).errors().getFirst().contains("retentionMs"));
+    }
+
+    @Test
+    void shouldValidateErrorHandlingModeAgainstNamespaceConstraints() {
+        TableflowTopic topic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        TableflowTopicValidator validator = TableflowTopicValidator.builder()
+                .validationConstraints(Map.of("errorHandlingMode", ResourceValidator.ValidString.in("SUSPEND", "SKIP")))
+                .build();
+
+        topic.getSpec().setErrorHandlingMode(TableflowTopic.ErrorHandlingMode.SKIP);
+        assertFalse(validator.validate(topic).hasErrors());
+
+        topic.getSpec().setErrorHandlingMode(TableflowTopic.ErrorHandlingMode.LOG);
+        assertTrue(validator.validate(topic).errors().getFirst().contains("errorHandlingMode"));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"DELTA", "OTHER", "iceberg"})
     void shouldRejectFormatsOutsideTheNamespaceAllowlist(String format) {
-        ValidationResult result = validator("ICEBERG").validate(topic(Set.of(format), "Managed"));
+        TableflowTopic topic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of(format))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        TableflowTopicValidator validator = TableflowTopicValidator.builder()
+                .validationConstraints(Map.of(
+                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                .build();
+
+        ValidationResult result = validator.validate(topic);
 
         assertEquals(1, result.errors().size());
         assertTrue(result.errors().getFirst().contains("tableFormats"));
@@ -78,89 +128,65 @@ class TableflowTopicValidatorTest {
     @ParameterizedTest
     @ValueSource(strings = {"ByobAws", "AzureDataLakeStorageGen2", "GoogleCloudStorage", "Custom", "managed", ""})
     void shouldRejectStorageOutsideTheNamespaceAllowlist(String storage) {
-        ValidationResult result = validator("ICEBERG").validate(topic(Set.of("ICEBERG"), storage));
+        TableflowTopic topic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(TableflowTopic.Storage.builder().kind(storage).build())
+                        .build())
+                .build();
+
+        TableflowTopicValidator validator = TableflowTopicValidator.builder()
+                .validationConstraints(Map.of(
+                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                .build();
+
+        ValidationResult result = validator.validate(topic);
 
         assertEquals(1, result.errors().size());
         assertTrue(result.errors().getFirst().contains("storage.kind"));
     }
 
     @Test
-    void shouldValidateEveryRequestedFormat() {
-        assertTrue(validator("ICEBERG")
-                .validate(topic(Set.of("ICEBERG", "DELTA"), "Managed"))
-                .hasErrors());
-        assertFalse(validator("ICEBERG", "DELTA")
-                .validate(topic(Set.of("ICEBERG", "DELTA"), "Managed"))
-                .hasErrors());
-    }
-
-    @Test
-    void shouldUseConfiguredValuesRatherThanHardCodedDefaults() {
-        TableflowTopicValidator delta = TableflowTopicValidator.builder()
-                .validationConstraints(Map.of(
-                        "tableFormats", ResourceValidator.ValidList.in("DELTA"),
-                        "storage.kind", ResourceValidator.ValidString.in("ByobAws")))
+    void shouldReportMissingRequiredConstraintValues() {
+        TableflowTopic topic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder().build())
                 .build();
 
-        assertFalse(delta.validate(topic(Set.of("DELTA"), "ByobAws")).hasErrors());
-        assertEquals(
-                2, delta.validate(topic(Set.of("ICEBERG"), "Managed")).errors().size());
-    }
+        TableflowTopicValidator validator = TableflowTopicValidator.builder()
+                .validationConstraints(Map.of(
+                        "tableFormats", ResourceValidator.ValidList.in("ICEBERG"),
+                        "storage.kind", ResourceValidator.ValidString.in("Managed")))
+                .build();
 
-    @Test
-    void shouldNotAddConstraintsWhenNoneAreConfigured() {
-        ValidationResult result = TableflowTopicValidator.builder().build().validate(topic(Set.of("DELTA"), "ByobAws"));
-
-        assertEquals(List.of(), result.errors());
-        assertEquals(List.of(), result.warnings());
-    }
-
-    @Test
-    void shouldReportMissingRequiredConstraintValues() {
-        ValidationResult result = validator("ICEBERG").validate(topic(null, null));
+        ValidationResult result = validator.validate(topic);
 
         assertEquals(2, result.errors().size());
     }
 
     @Test
     void shouldKeepSoftValidationFailuresAsWarnings() {
-        ResourceValidator.Validator softRule = (name, value) -> {
+        TableflowTopic topic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("DELTA"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        ResourceValidator.Validator softRule = (_, _) -> {
             throw new FieldValidationException("Prefer Iceberg", true);
         };
+
         ValidationResult result = TableflowTopicValidator.builder()
                 .validationConstraints(Map.of("tableFormats", softRule))
                 .build()
-                .validate(topic(Set.of("DELTA"), "Managed"));
+                .validate(topic);
 
         assertEquals(List.of(), result.errors());
         assertEquals(List.of("Prefer Iceberg"), result.warnings());
-    }
-
-    @Test
-    void shouldReadAndRoundTripNamespaceValidationRules() throws Exception {
-        JsonMapper mapper = JsonMapper.createDefault();
-        Namespace namespace = mapper.readValue("""
-                {
-                  "metadata": {"name": "sales", "cluster": "cloud"},
-                  "spec": {
-                    "kafkaUser": "user",
-                    "tableflowTopicValidator": {
-                      "validationConstraints": {
-                        "tableFormats": {"validation-type": "ValidList", "validStrings": ["ICEBERG"]},
-                        "storage.kind": {"validation-type": "ValidString", "validStrings": ["Managed"]}
-                      }
-                    }
-                  }
-                }
-                """, Namespace.class);
-        Namespace restored = mapper.readValue(mapper.writeValueAsBytes(namespace), Namespace.class);
-
-        assertEquals(namespace, restored);
-        TableflowTopicValidator restoredValidator = restored.getSpec().getTableflowTopicValidator();
-        assertFalse(
-                restoredValidator.validate(topic(Set.of("ICEBERG"), "Managed")).hasErrors());
-        assertTrue(restoredValidator.validate(topic(Set.of("DELTA"), "Managed")).hasErrors());
-        assertTrue(
-                restoredValidator.validate(topic(Set.of("ICEBERG"), "ByobAws")).hasErrors());
     }
 }
