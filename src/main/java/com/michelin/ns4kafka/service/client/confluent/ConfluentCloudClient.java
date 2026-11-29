@@ -34,6 +34,7 @@ import io.micronaut.core.util.StringUtils;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.client.HttpClient;
 import io.micronaut.http.client.annotation.Client;
+import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.http.client.exceptions.ReadTimeoutException;
 import io.micronaut.http.uri.UriBuilder;
 import io.micronaut.retry.annotation.Retryable;
@@ -41,7 +42,9 @@ import jakarta.inject.Singleton;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Flux;
@@ -172,6 +175,56 @@ public class ConfluentCloudClient {
 
         return Mono.from(httpClient.retrieve(
                 request, Argument.of(TableflowTopicResponse.class), Argument.of(ConfluentCloudErrorResponse.class)));
+    }
+
+    /**
+     * Disable Tableflow for a Kafka topic.
+     *
+     * @param kafkaCluster The Kafka cluster
+     * @param name The Kafka topic name
+     * @return Completion of the Confluent Cloud delete request
+     */
+    @Retryable(
+            delay = "${ns4kafka.retry.delay}",
+            attempts = "${ns4kafka.retry.attempt}",
+            multiplier = "${ns4kafka.retry.multiplier}",
+            includes = ReadTimeoutException.class)
+    public Mono<Void> deleteTableflowTopic(String kafkaCluster, String name) {
+        ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
+        URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
+                .path(TABLEFLOW_TOPICS_PATH)
+                .path(name)
+                .queryParam("environment", config.getEnvironmentId())
+                .queryParam("spec.kafka_cluster", config.getClusterId())
+                .build();
+        HttpRequest<?> request =
+                HttpRequest.DELETE(uri).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
+
+        return Mono.from(httpClient.exchange(request, Argument.VOID, Argument.of(ConfluentCloudErrorResponse.class)))
+                .then();
+    }
+
+    /**
+     * Extract the provider error details, falling back to the original exception message.
+     *
+     * @param error The client failure
+     * @return The error message
+     */
+    public static String errorMessage(Throwable error) {
+        String fallback = Objects.toString(error.getMessage(), error.getClass().getName());
+        if (!(error instanceof HttpClientResponseException response)) {
+            return fallback;
+        }
+        return response.getResponse()
+                .getBody(ConfluentCloudErrorResponse.class)
+                .map(ConfluentCloudErrorResponse::errors)
+                .map(errors -> errors.stream()
+                        .filter(Objects::nonNull)
+                        .map(ConfluentCloudErrorResponse.Error::detail)
+                        .filter(StringUtils::isNotEmpty)
+                        .collect(Collectors.joining(", ")))
+                .filter(StringUtils::isNotEmpty)
+                .orElse(fallback);
     }
 
     /**

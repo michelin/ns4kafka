@@ -48,4 +48,11 @@ public interface TableflowTopicRepository {
      * @return The created Tableflow topic
      */
     TableflowTopic create(TableflowTopic topic);
+
+    /**
+     * Delete a Tableflow topic.
+     *
+     * @param topic The Tableflow topic
+     */
+    void delete(TableflowTopic topic);
 }

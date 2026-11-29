@@ -111,6 +111,16 @@ public class KafkaTableflowTopicRepository extends KafkaStore<TableflowTopic> im
     }
 
     /**
+     * Delete a Tableflow topic.
+     *
+     * @param topic The Tableflow topic
+     */
+    @Override
+    public void delete(TableflowTopic topic) {
+        produce(getMessageKey(topic), null);
+    }
+
+    /**
      * Receive a Tableflow topic record from Kafka and update the store.
      *
      * @param message The record
