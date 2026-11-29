@@ -132,28 +132,28 @@ class TableflowTopicAsyncExecutorTest {
         return Stream.of(
                 Arguments.of(
                         Set.of("ICEBERG"),
-                        172_800_000L,
+                        172800000L,
                         TableflowTopic.ErrorHandlingMode.SUSPEND,
                         null,
                         defaultConfig,
                         true),
                 Arguments.of(
                         Set.of("ICEBERG"),
-                        604_800_000L,
+                        604800000L,
                         TableflowTopic.ErrorHandlingMode.SUSPEND,
                         null,
                         defaultConfig,
                         false),
                 Arguments.of(
                         Set.of("ICEBERG"),
-                        604_800_000L,
+                        604800000L,
                         TableflowTopic.ErrorHandlingMode.SKIP,
                         null,
                         defaultConfig,
                         true),
                 Arguments.of(
                         Set.of("ICEBERG"),
-                        604_800_000L,
+                        604800000L,
                         TableflowTopic.ErrorHandlingMode.LOG,
                         "ns1-dlq",
                         new TableflowTopicRequest.Config(
@@ -161,7 +161,7 @@ class TableflowTopicAsyncExecutorTest {
                         true),
                 Arguments.of(
                         Set.of("ICEBERG"),
-                        604_800_000L,
+                        604800000L,
                         TableflowTopic.ErrorHandlingMode.SKIP,
                         "ns1-dlq",
                         new TableflowTopicRequest.Config(
@@ -169,14 +169,14 @@ class TableflowTopicAsyncExecutorTest {
                         false),
                 Arguments.of(
                         Set.of("ICEBERG", "DELTA"),
-                        604_800_000L,
+                        604800000L,
                         TableflowTopic.ErrorHandlingMode.SUSPEND,
                         null,
                         defaultConfig,
                         true),
                 Arguments.of(
                         Set.of("iceberg"),
-                        604_800_000L,
+                        604800000L,
                         TableflowTopic.ErrorHandlingMode.SUSPEND,
                         null,
                         defaultConfig,
@@ -350,6 +350,8 @@ class TableflowTopicAsyncExecutorTest {
                         .displayName(TOPIC_NAME)
                         .tableFormats(Set.of("ICEBERG"))
                         .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
                         .build())
                 .status(new TableflowTopicResponse.Status("RUNNING", null))
                 .build();
@@ -362,6 +364,7 @@ class TableflowTopicAsyncExecutorTest {
         StepVerifier.create(tableflowTopicAsyncExecutor.run()).verifyComplete();
 
         assertEquals(1, tableflowTopic.getMetadata().getGeneration());
+        verify(confluentCloudClient, never()).updateTableflowTopic(any(), any());
         verify(tableflowTopicRepository, never()).create(any());
     }
 
@@ -389,6 +392,8 @@ class TableflowTopicAsyncExecutorTest {
                         .displayName(TOPIC_NAME)
                         .tableFormats(Set.of("ICEBERG"))
                         .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
                         .build())
                 .status(new TableflowTopicResponse.Status("RUNNING", null))
                 .build();
@@ -444,6 +449,8 @@ class TableflowTopicAsyncExecutorTest {
                         .displayName(TOPIC_NAME)
                         .tableFormats(Set.of("ICEBERG"))
                         .storage(new TableflowTopicResponse.Storage("Managed"))
+                        .config(new TableflowTopicRequest.Config(
+                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
                         .build())
                 .status(new TableflowTopicResponse.Status("RUNNING", null))
                 .build();

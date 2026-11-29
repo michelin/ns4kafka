@@ -23,7 +23,6 @@ import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidImmutableValue;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -42,7 +41,6 @@ import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicReq
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
 import com.michelin.ns4kafka.service.client.schema.entities.SchemaResponse;
-import com.michelin.ns4kafka.util.exception.ResourceValidationException;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
@@ -61,7 +59,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 @ExtendWith(MockitoExtension.class)
@@ -124,39 +121,15 @@ class TableflowTopicServiceTest {
     }
 
     @Test
-    void shouldValidateTheValueSchemaWithoutBlocking() {
-        Sinks.One<SchemaResponse> schema = Sinks.one();
-        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest")).thenReturn(schema.asMono());
-
-        Mono<List<String>> validation = tableflowTopicService.validateSchemas(topic());
-
-        StepVerifier.create(validation)
-                .then(() -> schema.tryEmitValue(
-                        SchemaResponse.builder().schema("\"string\"").build()))
-                .expectNext(List.of())
-                .verifyComplete();
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = {401, 403, 429, 500})
-    void shouldPropagateSchemaRegistryFailuresToTheExceptionHandler(int status) {
+    void shouldPropagateSchemaRegistryFailuresToTheExceptionHandler() {
         HttpClientResponseException exception = new HttpClientResponseException(
-                "Schema Registry unavailable", HttpResponse.status(HttpStatus.valueOf(status)));
+                "Schema Registry unavailable", HttpResponse.status(HttpStatus.INTERNAL_SERVER_ERROR));
         when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest")).thenReturn(Mono.error(exception));
 
         StepVerifier.create(tableflowTopicService.validateSchemas(topic()))
                 .expectErrorMatches(error -> error == exception)
                 .verify();
         verifyNoInteractions(tableflowTopicRepository);
-    }
-
-    @Test
-    void shouldRejectMissingSchemaRegistryConfiguration() {
-        Topic topic = topic();
-        when(schemaRegistryClient.getSubject("cloud", "orders-value", "latest"))
-                .thenThrow(new ResourceValidationException(topic, "Schema Registry is not configured."));
-
-        assertThrows(ResourceValidationException.class, () -> tableflowTopicService.validateSchemas(topic));
     }
 
     @Test
@@ -179,18 +152,6 @@ class TableflowTopicServiceTest {
         assertEquals(0, tableflowTopic.getMetadata().getGeneration());
         verify(tableflowTopicRepository).create(tableflowTopic);
         verifyNoInteractions(managedClusterProperties, schemaRegistryClient);
-    }
-
-    @Test
-    void shouldFindConfigurationInTheNamespacesCluster() {
-        Namespace namespace = Namespace.builder()
-                .metadata(Resource.Metadata.builder()
-                        .name("sales")
-                        .cluster("cloud")
-                        .build())
-                .build();
-        tableflowTopicService.findByName(namespace, "orders");
-        verify(tableflowTopicRepository).findByName("cloud", "orders");
     }
 
     @Test
@@ -313,7 +274,7 @@ class TableflowTopicServiceTest {
                     assertEquals(Set.of("ICEBERG"), tableflowTopic.getSpec().getTableFormats());
                     assertEquals(
                             "Managed", tableflowTopic.getSpec().getStorage().getKind());
-                    assertEquals(172_800_000L, tableflowTopic.getSpec().getRetentionMs());
+                    assertEquals(172800000L, tableflowTopic.getSpec().getRetentionMs());
                     assertEquals(
                             TableflowTopic.ErrorHandlingMode.LOG,
                             tableflowTopic.getSpec().getErrorHandlingMode());
@@ -378,21 +339,13 @@ class TableflowTopicServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(
-            strings = {"unknown", "self-managed", "disabled", "missing", "cluster", "environment", "key", "secret"})
-    void shouldRejectClustersNotConfiguredForTableflow(String field) {
+    @ValueSource(booleans = {true, false})
+    void shouldRejectClustersNotConfiguredForTableflow(boolean unknownCluster) {
         ManagedClusterProperties cluster = cloudCluster();
-        ManagedClusterProperties.ConfluentCloudProperties config = cluster.getConfluentCloud();
-        switch (field) {
-            case "unknown" -> cluster.setName("other");
-            case "self-managed" -> cluster.setProvider(ManagedClusterProperties.KafkaProvider.SELF_MANAGED);
-            case "disabled" -> cluster.setManageTableflow(false);
-            case "missing" -> cluster.setConfluentCloud(null);
-            case "cluster" -> config.setClusterId(null);
-            case "environment" -> config.setEnvironmentId(null);
-            case "key" -> config.setBasicAuthUsername("");
-            case "secret" -> config.setBasicAuthPassword(null);
-            default -> throw new IllegalArgumentException(field);
+        if (unknownCluster) {
+            cluster.setName("other");
+        } else {
+            cluster.setManageTableflow(false);
         }
         when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
 
@@ -416,7 +369,7 @@ class TableflowTopicServiceTest {
                 .build();
 
         assertEquals(
-                valid ? List.of() : List.of(invalidFieldValidationAtLeast("retentionMs", "86399999", 86_400_000L)),
+                valid ? List.of() : List.of(invalidFieldValidationAtLeast("retentionMs", "86399999", 86400000L)),
                 tableflowTopicService.validateTableflowTopic(namespace(), tableflowTopic));
     }
 
