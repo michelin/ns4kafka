@@ -95,12 +95,12 @@ public class TableflowTopicController extends NamespacedResourceController {
     }
 
     /**
-     * Create or update a Tableflow topic.
+     * Create a Tableflow topic.
      *
      * @param namespace The namespace
      * @param tableflowTopic The Tableflow topic
      * @param dryrun Is dry run mode or not?
-     * @return The applied Tableflow topic
+     * @return The created Tableflow topic
      */
     @Post
     public Mono<HttpResponse<TableflowTopic>> apply(

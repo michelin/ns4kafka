@@ -53,7 +53,7 @@ import reactor.core.scheduler.Schedulers;
 /** Service to manage Tableflow topics. */
 @Singleton
 public class TableflowTopicService {
-    private static final long MIN_RETENTION_MS = 86_400_000L;
+    private static final long MIN_RETENTION_MS = 86400000L;
     private static final String DELTA_FORMAT = "DELTA";
     private static final String MANAGED_STORAGE = "Managed";
 
@@ -195,10 +195,9 @@ public class TableflowTopicService {
                         .findByName(namespace, response.spec().displayName())
                         .isPresent())
                 .map(response -> {
-                    Optional<TableflowTopicRequest.Config> config =
-                            Optional.ofNullable(response.spec().config());
-                    Optional<TableflowTopicRequest.ErrorHandling> errorHandling =
-                            config.map(TableflowTopicRequest.Config::errorHandling);
+                    Optional<TableflowTopicRequest.ErrorHandling> errorHandling = Optional.ofNullable(
+                                    response.spec().config())
+                            .map(TableflowTopicRequest.Config::errorHandling);
 
                     return TableflowTopic.builder()
                             .metadata(Resource.Metadata.builder()
@@ -211,9 +210,11 @@ public class TableflowTopicService {
                                                     .kind(storage.kind())
                                                     .build())
                                             .orElse(null))
-                                    .retentionMs(config.map(TableflowTopicRequest.Config::retentionMs)
-                                            .map(Long::valueOf)
-                                            .orElse(TableflowTopic.TableflowTopicSpec.DEFAULT_RETENTION_MS))
+                                    .retentionMs(
+                                            Optional.ofNullable(response.spec().config())
+                                                    .map(TableflowTopicRequest.Config::retentionMs)
+                                                    .map(Long::valueOf)
+                                                    .orElse(TableflowTopic.TableflowTopicSpec.DEFAULT_RETENTION_MS))
                                     .errorHandlingMode(errorHandling
                                             .map(TableflowTopicRequest.ErrorHandling::mode)
                                             .map(TableflowTopic.ErrorHandlingMode::valueOf)
