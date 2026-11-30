@@ -30,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -43,6 +45,7 @@ import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
+import com.michelin.ns4kafka.service.client.confluent.entities.ConfluentCloudErrorResponse;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
@@ -50,6 +53,7 @@ import com.michelin.ns4kafka.service.client.schema.entities.SchemaResponse;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -58,6 +62,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -82,8 +87,50 @@ class TableflowTopicServiceTest {
     @Mock
     List<ManagedClusterProperties> managedClusterProperties;
 
+    @Spy
+    TableflowTopicOperations operations;
+
     @InjectMocks
     TableflowTopicService tableflowTopicService;
+
+    @Test
+    void shouldRemoveStoredTableflowTopicWhenAlreadyAbsentInConfluentCloud() {
+        TableflowTopic topic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .cluster("cloud")
+                        .name("orders")
+                        .build())
+                .build();
+        when(confluentCloudClient.deleteTableflowTopic("cloud", "orders"))
+                .thenReturn(Mono.error(new HttpClientResponseException("Not Found", HttpResponse.notFound())));
+
+        tableflowTopicService.delete(topic).block();
+
+        verify(tableflowTopicRepository).delete(topic);
+    }
+
+    @Test
+    void shouldKeepStoredTableflowTopicAndPropagateConfluentDeleteError() {
+        TableflowTopic topic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .cluster("cloud")
+                        .name("orders")
+                        .build())
+                .build();
+        ConfluentCloudErrorResponse body = new ConfluentCloudErrorResponse(
+                List.of(new ConfluentCloudErrorResponse.Error("Missing Tableflow permission")));
+        when(confluentCloudClient.deleteTableflowTopic("cloud", "orders"))
+                .thenReturn(Mono.error(new HttpClientResponseException(
+                        "Forbidden", HttpResponse.status(HttpStatus.FORBIDDEN).body(body))));
+
+        HttpClientResponseException error = assertThrows(
+                HttpClientResponseException.class,
+                () -> tableflowTopicService.delete(topic).block());
+
+        assertEquals(HttpStatus.FORBIDDEN, error.getStatus());
+        assertEquals("Missing Tableflow permission", error.getMessage());
+        verifyNoInteractions(tableflowTopicRepository);
+    }
 
     @Test
     void shouldValidateSchemas() {
@@ -212,7 +259,8 @@ class TableflowTopicServiceTest {
                         new TableflowTopicResponse.Storage("Managed"),
                         new TableflowTopicRequest.Config(
                                 "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
-                new TableflowTopicResponse.Status("FAILED", "Invalid record"));
+                new TableflowTopicResponse.Status("FAILED", "Invalid record"),
+                null);
 
         TableflowTopicResponse otherOrdersResponse = new TableflowTopicResponse(
                 "tft-other.orders",
@@ -222,7 +270,8 @@ class TableflowTopicServiceTest {
                         new TableflowTopicResponse.Storage("Managed"),
                         new TableflowTopicRequest.Config(
                                 "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
-                new TableflowTopicResponse.Status("FAILED", "Invalid record"));
+                new TableflowTopicResponse.Status("FAILED", "Invalid record"),
+                null);
 
         ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
                 new ManagedClusterProperties.ConfluentCloudProperties();
@@ -383,6 +432,7 @@ class TableflowTopicServiceTest {
                         new TableflowTopicResponse.Storage("Managed"),
                         new TableflowTopicRequest.Config(
                                 "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                null,
                 null);
 
         TableflowTopicResponse salesOrdersResponse = new TableflowTopicResponse(
@@ -393,6 +443,7 @@ class TableflowTopicServiceTest {
                         new TableflowTopicResponse.Storage("Managed"),
                         new TableflowTopicRequest.Config(
                                 "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                null,
                 null);
 
         TableflowTopicResponse salesPendingOrdersResponse = new TableflowTopicResponse(
@@ -403,7 +454,8 @@ class TableflowTopicServiceTest {
                         new TableflowTopicResponse.Storage("Managed"),
                         new TableflowTopicRequest.Config(
                                 "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
-                null);
+                null,
+                new TableflowTopicResponse.Metadata(null));
 
         TableflowTopicResponse salesUnknownOrdersResponse = new TableflowTopicResponse(
                 "tft-sales.unknown-orders",
@@ -413,6 +465,7 @@ class TableflowTopicServiceTest {
                         new TableflowTopicResponse.Storage("Managed"),
                         new TableflowTopicRequest.Config(
                                 "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                null,
                 null);
 
         TableflowTopicResponse salesInvoicesResponse = new TableflowTopicResponse(
@@ -423,6 +476,7 @@ class TableflowTopicServiceTest {
                         new TableflowTopicResponse.Storage("Managed"),
                         new TableflowTopicRequest.Config(
                                 "172800000", new TableflowTopicRequest.ErrorHandling("LOG", "sales.errors"))),
+                null,
                 null);
 
         List<AccessControlEntry> acls = List.of(AccessControlEntry.builder().build());
@@ -436,12 +490,16 @@ class TableflowTopicServiceTest {
                         salesPendingOrdersResponse,
                         salesUnknownOrdersResponse,
                         salesInvoicesResponse,
-                        new TableflowTopicResponse("tft-no-spec", null, null)));
-        when(aclService.isResourceCoveredByAcls(acls, "other.orders")).thenReturn(false);
-        when(aclService.isResourceCoveredByAcls(acls, "sales.orders")).thenReturn(true);
-        when(aclService.isResourceCoveredByAcls(acls, "sales.pending-orders")).thenReturn(true);
-        when(aclService.isResourceCoveredByAcls(acls, "sales.unknown-orders")).thenReturn(true);
-        when(aclService.isResourceCoveredByAcls(acls, "sales.invoices")).thenReturn(true);
+                        new TableflowTopicResponse("tft-no-spec", null, null, null),
+                        new TableflowTopicResponse(
+                                "tft-deleting",
+                                TableflowTopicResponse.Spec.builder()
+                                        .displayName("sales.deleting-orders")
+                                        .build(),
+                                null,
+                                new TableflowTopicResponse.Metadata(Instant.EPOCH))));
+        when(aclService.isResourceCoveredByAcls(eq(acls), anyString()))
+                .thenAnswer(call -> call.getArgument(1, String.class).startsWith("sales."));
         when(tableflowTopicRepository.findByName("cloud", "sales.orders")).thenReturn(Optional.of(salesOrders));
         when(tableflowTopicRepository.findByName("cloud", "sales.pending-orders"))
                 .thenReturn(Optional.empty());
@@ -466,6 +524,7 @@ class TableflowTopicServiceTest {
                 actual.getFirst().getSpec().getErrorHandlingMode());
         assertEquals("sales.errors", actual.getFirst().getSpec().getErrorTopic());
         verify(tableflowTopicRepository, never()).findByName("cloud", "sales.invoices");
+        verify(tableflowTopicRepository, never()).findByName("cloud", "sales.deleting-orders");
     }
 
     @Test

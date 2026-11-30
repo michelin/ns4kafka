@@ -24,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.michelin.ns4kafka.integration.TopicIntegrationTest.BearerAccessRefreshToken;
@@ -42,6 +44,7 @@ import com.michelin.ns4kafka.validation.TableflowTopicValidator;
 import com.michelin.ns4kafka.validation.TopicValidator;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.annotation.Property;
+import io.micronaut.core.type.Argument;
 import io.micronaut.http.HttpMethod;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpResponse;
@@ -57,6 +60,9 @@ import jakarta.inject.Inject;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.common.Uuid;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -147,7 +153,11 @@ class TableflowTopicIntegrationTest extends SchemaRegistryIntegrationTest {
     }
 
     @Test
-    void shouldCreateTableflowTopic() {
+    void shouldCreateAndDeleteTableflowTopic() throws InterruptedException, ExecutionException {
+        Uuid sourceTopicId = getAdminClient()
+                .createTopics(List.of(new NewTopic("ns1.create", 3, (short) 1)))
+                .topicId("ns1.create")
+                .get();
         Topic topic = Topic.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("ns1.create")
@@ -234,6 +244,51 @@ class TableflowTopicIntegrationTest extends SchemaRegistryIntegrationTest {
         assertEquals(
                 Resource.Metadata.Phase.SUCCESS,
                 unchangedResponse.getBody().get().getMetadata().getStatus().getPhase());
+
+        BlockingHttpClient client = ns4KafkaClient.toBlocking();
+        String tableflowUri = "/api/namespaces/ns1/tableflow-topics?name=ns1.create";
+        Argument<List<TableflowTopic>> tableflowTopics = Argument.listOf(TableflowTopic.class);
+        HttpRequest<?> invalidFilter = HttpRequest.DELETE("/api/namespaces/ns1/tableflow-topics?name=ns1.create%2B")
+                .bearerAuth(token);
+        assertEquals(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                assertThrows(HttpClientResponseException.class, () -> client.exchange(invalidFilter))
+                        .getStatus());
+        List<TableflowTopic> preview = client.retrieve(
+                HttpRequest.DELETE(tableflowUri + "&dryrun=true").bearerAuth(token), tableflowTopics);
+        assertEquals(
+                List.of("ns1.create"),
+                preview.stream().map(t -> t.getMetadata().getName()).toList());
+        verify(confluentCloudClient, never()).deleteTableflowTopic(any(), any());
+
+        when(confluentCloudClient.deleteTableflowTopic(CONFLUENT_CLOUD_CLUSTER, "ns1.create"))
+                .thenReturn(Mono.empty());
+        assertEquals(preview, client.retrieve(HttpRequest.DELETE(tableflowUri).bearerAuth(token), tableflowTopics));
+        verify(confluentCloudClient).deleteTableflowTopic(CONFLUENT_CLOUD_CLUSTER, "ns1.create");
+        assertTrue(client.retrieve(HttpRequest.GET(tableflowUri).bearerAuth(token), tableflowTopics)
+                .isEmpty());
+        assertEquals(
+                HttpStatus.NOT_FOUND,
+                assertThrows(
+                                HttpClientResponseException.class,
+                                () -> client.exchange(
+                                        HttpRequest.DELETE(tableflowUri).bearerAuth(token)))
+                        .getStatus());
+
+        assertEquals(
+                sourceTopicId,
+                getAdminClient()
+                        .describeTopics(List.of("ns1.create"))
+                        .topicNameValues()
+                        .get("ns1.create")
+                        .get()
+                        .topicId());
+        assertEquals(
+                HttpStatus.OK,
+                schemaRegistryClient
+                        .toBlocking()
+                        .exchange(HttpRequest.GET("/subjects/ns1.create-value/versions/latest"))
+                        .getStatus());
     }
 
     @Test

@@ -19,8 +19,11 @@
 package com.michelin.ns4kafka.service.executor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -31,6 +34,8 @@ import com.michelin.ns4kafka.model.Resource;
 import com.michelin.ns4kafka.model.TableflowTopic;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.TableflowTopicRepository;
+import com.michelin.ns4kafka.service.TableflowTopicOperations;
+import com.michelin.ns4kafka.service.TableflowTopicService;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.ConfluentCloudErrorResponse;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
@@ -43,14 +48,21 @@ import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -69,6 +81,12 @@ class TableflowTopicAsyncExecutorTest {
 
     @Mock
     ConfluentCloudClient confluentCloudClient;
+
+    @Spy
+    TableflowTopicOperations operations;
+
+    @InjectMocks
+    TableflowTopicService tableflowTopicService;
 
     @InjectMocks
     TableflowTopicAsyncExecutor tableflowTopicAsyncExecutor;
@@ -167,6 +185,7 @@ class TableflowTopicAsyncExecutorTest {
         when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
         when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
         if (expectUpdate) {
+            when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
             when(confluentCloudClient.updateTableflowTopic(CLUSTER, tableflowTopic))
                     .thenReturn(Mono.just(tableflowTopicResponse));
         }
@@ -263,8 +282,69 @@ class TableflowTopicAsyncExecutorTest {
         verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
     }
 
+    @ParameterizedTest(name = "delete while {0} is in flight")
+    @ValueSource(strings = {"provider create", "status write"})
+    void shouldFinishReconciliationBeforeDeleting(String pausedOperation) throws Exception {
+        TableflowTopic topic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .cluster(CLUSTER)
+                        .name(TOPIC_NAME)
+                        .status(Resource.Metadata.Status.ofPending())
+                        .build())
+                .build();
+        AtomicReference<TableflowTopic> stored = new AtomicReference<>(topic);
+        AtomicBoolean enabled = new AtomicBoolean();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+
+        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
+        when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(topic));
+        when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME))
+                .thenAnswer(_ -> Optional.ofNullable(stored.get()));
+        when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.empty());
+        when(confluentCloudClient.createTableflowTopic(CLUSTER, topic)).thenReturn(Mono.fromCallable(() -> {
+            if ("provider create".equals(pausedOperation)) {
+                entered.countDown();
+                assertTrue(resume.await(5, TimeUnit.SECONDS));
+            }
+            enabled.set(true);
+            return TableflowTopicResponse.builder().id("tf-topic").build();
+        }));
+        if ("status write".equals(pausedOperation)) {
+            when(tableflowTopicRepository.create(topic)).thenAnswer(_ -> {
+                entered.countDown();
+                assertTrue(resume.await(5, TimeUnit.SECONDS));
+                stored.set(topic);
+                return topic;
+            });
+        }
+        when(confluentCloudClient.deleteTableflowTopic(CLUSTER, TOPIC_NAME))
+                .thenReturn(Mono.fromRunnable(() -> enabled.set(false)));
+        doAnswer(_ -> {
+                    stored.set(null);
+                    return null;
+                })
+                .when(tableflowTopicRepository)
+                .delete(topic);
+
+        CompletableFuture<Void> synchronization =
+                tableflowTopicAsyncExecutor.synchronizeTableflowTopics().toFuture();
+        CompletableFuture<Void> deletion;
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            deletion = tableflowTopicService.delete(topic).toFuture();
+            verify(confluentCloudClient, never()).deleteTableflowTopic(CLUSTER, TOPIC_NAME);
+        } finally {
+            resume.countDown();
+        }
+
+        CompletableFuture.allOf(synchronization, deletion).get(5, TimeUnit.SECONDS);
+        assertFalse(enabled.get());
+        assertNull(stored.get());
+    }
+
     @Test
-    void shouldNotUpdateStatusWhenDeletedDuringSynchronization() {
+    void shouldNotRecreateTableflowTopicWhenDeletedDuringSynchronization() {
         TableflowTopic tableflowTopic = TableflowTopic.builder()
                 .metadata(Resource.Metadata.builder()
                         .name(TOPIC_NAME)
@@ -281,25 +361,14 @@ class TableflowTopicAsyncExecutorTest {
                         .build())
                 .build();
 
-        TableflowTopicResponse tableflowTopicResponse = TableflowTopicResponse.builder()
-                .id("tf-" + TOPIC_NAME)
-                .spec(TableflowTopicResponse.Spec.builder()
-                        .displayName(TOPIC_NAME)
-                        .tableFormats(Set.of("ICEBERG"))
-                        .storage(new TableflowTopicResponse.Storage("Managed"))
-                        .config(new TableflowTopicRequest.Config(
-                                "604800000", new TableflowTopicRequest.ErrorHandling("SUSPEND", null)))
-                        .build())
-                .status(new TableflowTopicResponse.Status("RUNNING", null))
-                .build();
-
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
         when(tableflowTopicRepository.findAllForCluster(CLUSTER)).thenReturn(List.of(tableflowTopic));
         when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.empty());
-        when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
+        when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.empty());
 
         tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
+        verify(confluentCloudClient, never()).createTableflowTopic(any(), any());
         verify(tableflowTopicRepository, never()).create(any());
     }
 
