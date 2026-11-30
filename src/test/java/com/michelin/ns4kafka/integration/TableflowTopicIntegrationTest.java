@@ -263,16 +263,14 @@ class TableflowTopicIntegrationTest extends SchemaRegistryIntegrationTest {
 
         when(confluentCloudClient.deleteTableflowTopic(CONFLUENT_CLOUD_CLUSTER, "ns1.create"))
                 .thenReturn(Mono.empty());
-        assertEquals(preview, client.retrieve(HttpRequest.DELETE(tableflowUri).bearerAuth(token), tableflowTopics));
+        HttpRequest<?> deleteRequest = HttpRequest.DELETE(tableflowUri).bearerAuth(token);
+        assertEquals(preview, client.retrieve(deleteRequest, tableflowTopics));
         verify(confluentCloudClient).deleteTableflowTopic(CONFLUENT_CLOUD_CLUSTER, "ns1.create");
         assertTrue(client.retrieve(HttpRequest.GET(tableflowUri).bearerAuth(token), tableflowTopics)
                 .isEmpty());
         assertEquals(
                 HttpStatus.NOT_FOUND,
-                assertThrows(
-                                HttpClientResponseException.class,
-                                () -> client.exchange(
-                                        HttpRequest.DELETE(tableflowUri).bearerAuth(token)))
+                assertThrows(HttpClientResponseException.class, () -> client.exchange(deleteRequest))
                         .getStatus());
 
         assertEquals(

@@ -123,9 +123,8 @@ class TableflowTopicServiceTest {
                 .thenReturn(Mono.error(new HttpClientResponseException(
                         "Forbidden", HttpResponse.status(HttpStatus.FORBIDDEN).body(body))));
 
-        HttpClientResponseException error = assertThrows(
-                HttpClientResponseException.class,
-                () -> tableflowTopicService.delete(topic).block());
+        Mono<Void> deletion = tableflowTopicService.delete(topic);
+        HttpClientResponseException error = assertThrows(HttpClientResponseException.class, deletion::block);
 
         assertEquals(HttpStatus.FORBIDDEN, error.getStatus());
         assertEquals("Missing Tableflow permission", error.getMessage());
