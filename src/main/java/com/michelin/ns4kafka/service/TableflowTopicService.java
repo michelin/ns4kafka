@@ -40,6 +40,8 @@ import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRes
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
 import com.michelin.ns4kafka.util.RegexUtils;
 import io.micronaut.core.util.StringUtils;
+import io.micronaut.http.HttpStatus;
+import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import jakarta.inject.Singleton;
 import java.util.ArrayList;
 import java.util.List;
@@ -61,6 +63,7 @@ public class TableflowTopicService {
     private final TopicService topicService;
     private final ConfluentCloudClient confluentCloudClient;
     private final TableflowTopicRepository tableflowTopicRepository;
+    private final TableflowTopicOperations operations;
     private final SchemaRegistryClient schemaRegistryClient;
     private final List<ManagedClusterProperties> managedClusterProperties;
 
@@ -71,6 +74,7 @@ public class TableflowTopicService {
      * @param topicService The topic service
      * @param confluentCloudClient The Confluent Cloud client
      * @param tableflowTopicRepository The Tableflow topic repository
+     * @param operations The per-topic operations
      * @param schemaRegistryClient The Schema Registry client
      * @param managedClusterProperties The managed cluster properties
      */
@@ -79,12 +83,14 @@ public class TableflowTopicService {
             TopicService topicService,
             ConfluentCloudClient confluentCloudClient,
             TableflowTopicRepository tableflowTopicRepository,
+            TableflowTopicOperations operations,
             SchemaRegistryClient schemaRegistryClient,
             List<ManagedClusterProperties> managedClusterProperties) {
         this.aclService = aclService;
         this.topicService = topicService;
         this.confluentCloudClient = confluentCloudClient;
         this.tableflowTopicRepository = tableflowTopicRepository;
+        this.operations = operations;
         this.schemaRegistryClient = schemaRegistryClient;
         this.managedClusterProperties = managedClusterProperties;
     }
@@ -107,6 +113,21 @@ public class TableflowTopicService {
     }
 
     /**
+     * Find stored Tableflow topics owned by a namespace and matching the name filter.
+     *
+     * @param namespace The namespace
+     * @param name The name filter
+     * @return The matching Tableflow topics
+     */
+    public List<TableflowTopic> findStoredByWildcardName(Namespace namespace, String name) {
+        List<String> nameFilterPatterns = RegexUtils.convertWildcardStringsToRegex(List.of(name));
+        return findAllForNamespace(namespace).stream()
+                .filter(tableflowTopic -> RegexUtils.isResourceCoveredByRegex(
+                        tableflowTopic.getMetadata().getName(), nameFilterPatterns))
+                .toList();
+    }
+
+    /**
      * Find all Tableflow topics of a given namespace, filtered by name, with their current Confluent Cloud status.
      *
      * @param namespace The namespace
@@ -114,11 +135,7 @@ public class TableflowTopicService {
      * @return The Tableflow topics
      */
     public Flux<TableflowTopic> findByWildcardName(Namespace namespace, String name) {
-        List<String> nameFilterPatterns = RegexUtils.convertWildcardStringsToRegex(List.of(name));
-        List<TableflowTopic> tableflowTopics = findAllForNamespace(namespace).stream()
-                .filter(tableflowTopic -> RegexUtils.isResourceCoveredByRegex(
-                        tableflowTopic.getMetadata().getName(), nameFilterPatterns))
-                .toList();
+        List<TableflowTopic> tableflowTopics = findStoredByWildcardName(namespace, name);
 
         if (tableflowTopics.isEmpty()
                 || managedClusterProperties.stream()
@@ -163,6 +180,30 @@ public class TableflowTopicService {
     }
 
     /**
+     * Disable Tableflow in Confluent Cloud and remove the stored resource.
+     *
+     * @param topic The Tableflow topic
+     * @return Completion of the deletion
+     */
+    public Mono<Void> delete(TableflowTopic topic) {
+        return operations.run(
+                topic,
+                () -> confluentCloudClient
+                        .deleteTableflowTopic(
+                                topic.getMetadata().getCluster(),
+                                topic.getMetadata().getName())
+                        .onErrorResume(HttpClientResponseException.class, error -> {
+                            if (error.code() == HttpStatus.NOT_FOUND.getCode()) {
+                                return Mono.empty();
+                            }
+                            return Mono.error(new HttpClientResponseException(
+                                    ConfluentCloudClient.errorMessage(error), error, error.getResponse(), null));
+                        })
+                        .then(Mono.<Void>fromRunnable(() -> tableflowTopicRepository.delete(topic))
+                                .subscribeOn(Schedulers.boundedElastic())));
+    }
+
+    /**
      * List all Tableflow topics of a given namespace that exist in Confluent Cloud but are not synchronized to
      * Ns4Kafka, filtered by name. Tableflow topics whose source topic is not in Ns4Kafka are skipped.
      *
@@ -178,7 +219,9 @@ public class TableflowTopicService {
 
         return confluentCloudClient
                 .listTableflowTopics(cluster)
-                .filter(response -> response.spec() != null
+                .filter(response -> (response.metadata() == null
+                                || response.metadata().deletedAt() == null)
+                        && response.spec() != null
                         && response.spec().displayName() != null
                         // ...that belongs to this namespace
                         && aclService.isResourceCoveredByAcls(

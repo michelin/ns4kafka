@@ -33,12 +33,14 @@ import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.TableflowTopicService;
 import com.michelin.ns4kafka.service.TopicService;
 import com.michelin.ns4kafka.util.enumation.ApplyStatus;
+import com.michelin.ns4kafka.util.enumation.Kind;
 import com.michelin.ns4kafka.util.exception.ResourceValidationException;
 import com.michelin.ns4kafka.validation.ValidationResult;
 import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
+import io.micronaut.http.annotation.Delete;
 import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.QueryValue;
@@ -47,6 +49,8 @@ import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.utils.SecurityService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -175,6 +179,45 @@ public class TableflowTopicController extends NamespacedResourceController {
 
                     return formatHttpResponse(appliedTableflowTopic, status, validationWarnings);
                 });
+    }
+
+    /**
+     * Delete Tableflow topics.
+     *
+     * @param namespace The namespace
+     * @param name The name filter
+     * @param dryrun Whether to preview the deletion
+     * @return The matching Tableflow topics
+     */
+    @Delete
+    public Mono<HttpResponse<List<TableflowTopic>>> bulkDelete(
+            String namespace,
+            @QueryValue
+                    @NotBlank(message = "The Tableflow topic name parameter is required for deletion.") @Pattern(
+                            regexp = "[a-zA-Z0-9._*?-]+",
+                            message = "Use a Kafka topic name or a wildcard filter with * or ?.")
+                    String name,
+            @QueryValue(defaultValue = "false") boolean dryrun) {
+        Namespace ns = getNamespace(namespace);
+        List<TableflowTopic> topics = tableflowTopicService.findStoredByWildcardName(ns, name);
+        if (topics.isEmpty()) {
+            return Mono.just(HttpResponse.notFound());
+        }
+
+        List<String> errors = tableflowTopicService.validateConfiguration(ns, name);
+        if (!errors.isEmpty()) {
+            return Mono.error(new ResourceValidationException(Kind.TABLEFLOW_TOPIC, name, errors));
+        }
+
+        if (dryrun) {
+            return Mono.just(HttpResponse.ok(topics));
+        }
+
+        return Flux.fromIterable(topics)
+                .concatMap(topic -> tableflowTopicService.delete(topic).thenReturn(topic))
+                .doOnNext(topic -> sendEventLog(topic, ApplyStatus.DELETED, topic.getSpec(), null, EMPTY_STRING))
+                .collectList()
+                .map(HttpResponse::ok);
     }
 
     /**
