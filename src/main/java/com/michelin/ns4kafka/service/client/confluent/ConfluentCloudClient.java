@@ -200,8 +200,11 @@ public class ConfluentCloudClient {
         HttpRequest<?> request =
                 HttpRequest.DELETE(uri).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
-        return Mono.from(httpClient.exchange(request, Argument.VOID, Argument.of(ConfluentCloudErrorResponse.class)))
-                .then();
+        return Mono.from(httpClient.retrieve(request, Argument.VOID, Argument.of(ConfluentCloudErrorResponse.class)))
+                .onErrorMap(
+                        HttpClientResponseException.class,
+                        error ->
+                                new HttpClientResponseException(errorMessage(error), error, error.getResponse(), null));
     }
 
     /**
@@ -210,12 +213,9 @@ public class ConfluentCloudClient {
      * @param error The client failure
      * @return The error message
      */
-    public static String errorMessage(Throwable error) {
+    private static String errorMessage(HttpClientResponseException error) {
         String fallback = Objects.toString(error.getMessage(), error.getClass().getName());
-        if (!(error instanceof HttpClientResponseException response)) {
-            return fallback;
-        }
-        return response.getResponse()
+        return error.getResponse()
                 .getBody(ConfluentCloudErrorResponse.class)
                 .map(ConfluentCloudErrorResponse::errors)
                 .map(errors -> errors.stream()

@@ -20,18 +20,13 @@ package com.michelin.ns4kafka.service.client.confluent.entities;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.micronaut.serde.annotation.Serdeable;
-import java.time.Instant;
 import java.util.Set;
 import lombok.Builder;
 
 /** Tableflow topic response. */
 @Builder
 @Serdeable
-public record TableflowTopicResponse(String id, Spec spec, Status status, Metadata metadata) {
-    /** Confluent resource metadata. */
-    @Serdeable
-    public record Metadata(@JsonProperty("deleted_at") Instant deletedAt) {}
-
+public record TableflowTopicResponse(String id, Spec spec, Status status) {
     /** Tableflow topic spec. */
     @Builder
     @Serdeable

@@ -248,11 +248,11 @@ class TableflowTopicIntegrationTest extends SchemaRegistryIntegrationTest {
         BlockingHttpClient client = ns4KafkaClient.toBlocking();
         String tableflowUri = "/api/namespaces/ns1/tableflow-topics?name=ns1.create";
         Argument<List<TableflowTopic>> tableflowTopics = Argument.listOf(TableflowTopic.class);
-        HttpRequest<?> invalidFilter = HttpRequest.DELETE("/api/namespaces/ns1/tableflow-topics?name=ns1.create%2B")
-                .bearerAuth(token);
+        HttpRequest<?> unmatchedFilter =
+                HttpRequest.DELETE(tableflowUri + "%2B&dryrun=true").bearerAuth(token);
         assertEquals(
-                HttpStatus.UNPROCESSABLE_ENTITY,
-                assertThrows(HttpClientResponseException.class, () -> client.exchange(invalidFilter))
+                HttpStatus.NOT_FOUND,
+                assertThrows(HttpClientResponseException.class, () -> client.exchange(unmatchedFilter))
                         .getStatus());
         List<TableflowTopic> preview = client.retrieve(
                 HttpRequest.DELETE(tableflowUri + "&dryrun=true").bearerAuth(token), tableflowTopics);
@@ -261,11 +261,16 @@ class TableflowTopicIntegrationTest extends SchemaRegistryIntegrationTest {
                 preview.stream().map(t -> t.getMetadata().getName()).toList());
         verify(confluentCloudClient, never()).deleteTableflowTopic(any(), any());
 
-        when(confluentCloudClient.deleteTableflowTopic(CONFLUENT_CLOUD_CLUSTER, "ns1.create"))
-                .thenReturn(Mono.empty());
         HttpRequest<?> deleteRequest = HttpRequest.DELETE(tableflowUri).bearerAuth(token);
+        when(confluentCloudClient.deleteTableflowTopic(CONFLUENT_CLOUD_CLUSTER, "ns1.create"))
+                .thenReturn(Mono.error(
+                        new HttpClientResponseException("Forbidden", HttpResponse.status(HttpStatus.FORBIDDEN))))
+                .thenReturn(Mono.empty());
+        assertEquals(
+                HttpStatus.FORBIDDEN,
+                assertThrows(HttpClientResponseException.class, () -> client.exchange(deleteRequest))
+                        .getStatus());
         assertEquals(preview, client.retrieve(deleteRequest, tableflowTopics));
-        verify(confluentCloudClient).deleteTableflowTopic(CONFLUENT_CLOUD_CLUSTER, "ns1.create");
         assertTrue(client.retrieve(HttpRequest.GET(tableflowUri).bearerAuth(token), tableflowTopics)
                 .isEmpty());
         assertEquals(

@@ -656,7 +656,7 @@ class TableflowTopicControllerTest {
                 .build();
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
-        when(tableflowTopicService.findByWildcardName(ns, "*")).thenReturn(Flux.just(tableflowTopic));
+        when(tableflowTopicService.findByWildcardNameWithStatus(ns, "*")).thenReturn(Flux.just(tableflowTopic));
 
         StepVerifier.create(tableflowTopicController.list("test", "*"))
                 .expectNext(tableflowTopic)
