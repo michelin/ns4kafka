@@ -105,8 +105,7 @@ class ConfluentCloudClientTest {
         when(httpClient.retrieve(any(), eq(Argument.VOID), eq(Argument.of(ConfluentCloudErrorResponse.class))))
                 .thenReturn(Mono.error(new HttpClientResponseException("Provider request failed", response)));
 
-        return assertThrows(
-                HttpClientResponseException.class,
-                () -> client.deleteTableflowTopic("local", "ns.orders").block());
+        Mono<Void> deletion = client.deleteTableflowTopic("local", "ns.orders");
+        return assertThrows(HttpClientResponseException.class, deletion::block);
     }
 }
