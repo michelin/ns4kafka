@@ -51,7 +51,7 @@ import reactor.core.publisher.Mono;
 @Singleton
 public class ConfluentCloudClient {
     private static final String CONFLUENT_CLOUD_API_URL = "https://api.confluent.cloud";
-    private static final String TABLEFLOW_TOPICS_PATH = "/tableflow/v1/tableflow-topics";
+    private static final String TABLEFLOW_TOPICS_PATH = "tableflow/v1/tableflow-topics";
     private static final String PAGE_TOKEN_PARAM = "page_token=";
     private static final int PAGE_SIZE = 1000;
     private static final int TABLEFLOW_PAGE_SIZE = 100;

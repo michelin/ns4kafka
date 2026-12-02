@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 import lombok.Builder;
-import org.jspecify.annotations.Nullable;
 
 /** Confluent Cloud error response. */
 @Builder
@@ -39,7 +38,7 @@ public record ConfluentCloudErrorResponse(List<Error> errors) implements Describ
      */
     @Override
     @JsonIgnore
-    public @Nullable String getDescription() {
+    public String getDescription() {
         if (errors == null) {
             return null;
         }
