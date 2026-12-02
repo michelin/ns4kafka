@@ -18,7 +18,9 @@
  */
 package com.michelin.ns4kafka.service.executor;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -35,10 +37,14 @@ import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.ConfluentCloudErrorResponse;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
+import io.micronaut.core.type.Argument;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
+import io.micronaut.http.MediaType;
+import io.micronaut.http.client.exceptions.HttpClientErrorDecoder;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
@@ -72,6 +78,34 @@ class TableflowTopicAsyncExecutorTest {
 
     @InjectMocks
     TableflowTopicAsyncExecutor tableflowTopicAsyncExecutor;
+
+    @Test
+    void shouldDeleteTableflowTopicWhenAlreadyAbsent() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name(TOPIC_NAME).build())
+                .build();
+        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
+        when(confluentCloudClient.deleteTableflowTopic(CLUSTER, TOPIC_NAME))
+                .thenReturn(Mono.error(new HttpClientResponseException("Not Found", HttpResponse.notFound())));
+
+        assertDoesNotThrow(() -> tableflowTopicAsyncExecutor.deleteTableflowTopic(tableflowTopic));
+    }
+
+    @Test
+    void shouldNotDeleteTableflowTopicWhenConfluentCloudFails() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name(TOPIC_NAME).build())
+                .build();
+        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
+        when(confluentCloudClient.deleteTableflowTopic(CLUSTER, TOPIC_NAME))
+                .thenReturn(Mono.error(new HttpClientResponseException("Error", HttpResponse.serverError())));
+
+        HttpClientResponseException exception = assertThrows(
+                HttpClientResponseException.class,
+                () -> tableflowTopicAsyncExecutor.deleteTableflowTopic(tableflowTopic));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, exception.getStatus());
+    }
 
     @Test
     void shouldNotSynchronizeTableflowTopicsWhenClusterDoesNotManageTableflow() {
@@ -234,12 +268,8 @@ class TableflowTopicAsyncExecutorTest {
         when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
         when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.empty());
         when(confluentCloudClient.createTableflowTopic(CLUSTER, tableflowTopic))
-                .thenReturn(Mono.error(new HttpClientResponseException(
-                        "Bad Request",
-                        HttpResponse.badRequest(ConfluentCloudErrorResponse.builder()
-                                .errors(List.of(new ConfluentCloudErrorResponse.Error(
-                                        "Bad Request: delta table format is not supported with managed storage")))
-                                .build()))));
+                .thenReturn(Mono.error(
+                        confluentCloudError("Bad Request: delta table format is not supported with managed storage")));
 
         tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
@@ -440,12 +470,7 @@ class TableflowTopicAsyncExecutorTest {
         when(tableflowTopicRepository.findByName(CLUSTER, TOPIC_NAME)).thenReturn(Optional.of(tableflowTopic));
         when(confluentCloudClient.listTableflowTopics(CLUSTER)).thenReturn(Flux.just(tableflowTopicResponse));
         when(confluentCloudClient.updateTableflowTopic(CLUSTER, tableflowTopic))
-                .thenReturn(Mono.error(new HttpClientResponseException(
-                        "Bad Request",
-                        HttpResponse.badRequest(ConfluentCloudErrorResponse.builder()
-                                .errors(List.of(
-                                        new ConfluentCloudErrorResponse.Error("Bad Request: retention_ms is invalid")))
-                                .build()))));
+                .thenReturn(Mono.error(confluentCloudError("Bad Request: retention_ms is invalid")));
 
         tableflowTopicAsyncExecutor.synchronizeTableflowTopics().block();
 
@@ -555,5 +580,23 @@ class TableflowTopicAsyncExecutorTest {
                         null,
                         defaultConfig,
                         false));
+    }
+
+    private static HttpClientResponseException confluentCloudError(String... details) {
+        HttpResponse<ConfluentCloudErrorResponse> response = HttpResponse.badRequest(
+                        ConfluentCloudErrorResponse.builder()
+                                .errors(Arrays.stream(details)
+                                        .map(ConfluentCloudErrorResponse.Error::new)
+                                        .toList())
+                                .build())
+                .contentType(MediaType.APPLICATION_JSON_TYPE);
+
+        // Same error decoder as the HTTP client, which decodes the error body with the given error type
+        return new HttpClientResponseException("Bad Request", null, response, new HttpClientErrorDecoder() {
+            @Override
+            public Argument<?> getErrorType(MediaType mediaType) {
+                return Argument.of(ConfluentCloudErrorResponse.class);
+            }
+        });
     }
 }

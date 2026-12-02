@@ -24,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.michelin.ns4kafka.integration.TopicIntegrationTest.BearerAccessRefreshToken;
@@ -37,11 +39,13 @@ import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.executor.TableflowTopicAsyncExecutor;
+import com.michelin.ns4kafka.service.executor.TopicAsyncExecutor;
 import com.michelin.ns4kafka.validation.ResourceValidator;
 import com.michelin.ns4kafka.validation.TableflowTopicValidator;
 import com.michelin.ns4kafka.validation.TopicValidator;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.annotation.Property;
+import io.micronaut.core.type.Argument;
 import io.micronaut.http.HttpMethod;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpResponse;
@@ -57,6 +61,8 @@ import jakarta.inject.Inject;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import org.apache.kafka.common.Uuid;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -79,6 +85,9 @@ class TableflowTopicIntegrationTest extends SchemaRegistryIntegrationTest {
 
     @Inject
     private List<TableflowTopicAsyncExecutor> tableflowTopicAsyncExecutors;
+
+    @Inject
+    private List<TopicAsyncExecutor> topicAsyncExecutors;
 
     private HttpClient schemaRegistryClient;
 
@@ -147,7 +156,7 @@ class TableflowTopicIntegrationTest extends SchemaRegistryIntegrationTest {
     }
 
     @Test
-    void shouldCreateTableflowTopic() {
+    void shouldCreateAndDeleteTableflowTopic() throws InterruptedException, ExecutionException {
         Topic topic = Topic.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("ns1.create")
@@ -166,6 +175,18 @@ class TableflowTopicIntegrationTest extends SchemaRegistryIntegrationTest {
                 .exchange(HttpRequest.create(HttpMethod.POST, "/api/namespaces/ns1/topics")
                         .bearerAuth(token)
                         .body(topic));
+
+        topicAsyncExecutors.forEach(TopicAsyncExecutor::run);
+
+        // Wait for the topic to be created in the Kafka broker
+        Thread.sleep(2000);
+
+        Uuid sourceTopicId = getAdminClient()
+                .describeTopics(List.of("ns1.create"))
+                .topicNameValues()
+                .get("ns1.create")
+                .get()
+                .topicId();
 
         schemaRegistryClient
                 .toBlocking()
@@ -234,6 +255,96 @@ class TableflowTopicIntegrationTest extends SchemaRegistryIntegrationTest {
         assertEquals(
                 Resource.Metadata.Phase.SUCCESS,
                 unchangedResponse.getBody().get().getMetadata().getStatus().getPhase());
+
+        HttpRequest<?> blankNameRequest = HttpRequest.create(
+                        HttpMethod.DELETE, "/api/namespaces/ns1/tableflow-topics?name=%20&dryrun=true")
+                .bearerAuth(token);
+
+        BlockingHttpClient blockingClient = ns4KafkaClient.toBlocking();
+
+        assertEquals(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                assertThrows(HttpClientResponseException.class, () -> blockingClient.exchange(blankNameRequest))
+                        .getStatus());
+
+        HttpRequest<?> unknownNameRequest = HttpRequest.create(
+                        HttpMethod.DELETE, "/api/namespaces/ns1/tableflow-topics?name=ns1.unknown&dryrun=true")
+                .bearerAuth(token);
+
+        assertEquals(
+                HttpStatus.NOT_FOUND,
+                assertThrows(HttpClientResponseException.class, () -> blockingClient.exchange(unknownNameRequest))
+                        .getStatus());
+
+        List<TableflowTopic> dryRunResponse = ns4KafkaClient
+                .toBlocking()
+                .retrieve(
+                        HttpRequest.create(
+                                        HttpMethod.DELETE,
+                                        "/api/namespaces/ns1/tableflow-topics?name=ns1.create&dryrun=true")
+                                .bearerAuth(token),
+                        Argument.listOf(TableflowTopic.class));
+
+        assertEquals(
+                List.of("ns1.create"),
+                dryRunResponse.stream()
+                        .map(dryRunTableflowTopic ->
+                                dryRunTableflowTopic.getMetadata().getName())
+                        .toList());
+        verify(confluentCloudClient, never()).deleteTableflowTopic(any(), any());
+
+        when(confluentCloudClient.deleteTableflowTopic(CONFLUENT_CLOUD_CLUSTER, "ns1.create"))
+                .thenReturn(Mono.error(
+                        new HttpClientResponseException("Forbidden", HttpResponse.status(HttpStatus.FORBIDDEN))))
+                .thenReturn(Mono.empty());
+
+        HttpRequest<?> deleteRequest = HttpRequest.create(
+                        HttpMethod.DELETE, "/api/namespaces/ns1/tableflow-topics?name=ns1.create")
+                .bearerAuth(token);
+
+        assertEquals(
+                HttpStatus.FORBIDDEN,
+                assertThrows(HttpClientResponseException.class, () -> blockingClient.exchange(deleteRequest))
+                        .getStatus());
+
+        assertEquals(
+                dryRunResponse,
+                ns4KafkaClient
+                        .toBlocking()
+                        .retrieve(
+                                HttpRequest.create(
+                                                HttpMethod.DELETE,
+                                                "/api/namespaces/ns1/tableflow-topics?name=ns1.create")
+                                        .bearerAuth(token),
+                                Argument.listOf(TableflowTopic.class)));
+
+        assertTrue(ns4KafkaClient
+                .toBlocking()
+                .retrieve(
+                        HttpRequest.create(HttpMethod.GET, "/api/namespaces/ns1/tableflow-topics?name=ns1.create")
+                                .bearerAuth(token),
+                        Argument.listOf(TableflowTopic.class))
+                .isEmpty());
+
+        assertEquals(
+                HttpStatus.NOT_FOUND,
+                assertThrows(HttpClientResponseException.class, () -> blockingClient.exchange(deleteRequest))
+                        .getStatus());
+
+        assertEquals(
+                sourceTopicId,
+                getAdminClient()
+                        .describeTopics(List.of("ns1.create"))
+                        .topicNameValues()
+                        .get("ns1.create")
+                        .get()
+                        .topicId());
+        assertEquals(
+                HttpStatus.OK,
+                schemaRegistryClient
+                        .toBlocking()
+                        .exchange(HttpRequest.GET("/subjects/ns1.create-value/versions/latest"))
+                        .getStatus());
     }
 
     @Test

@@ -35,7 +35,6 @@ import io.micronaut.http.HttpRequest;
 import io.micronaut.http.client.HttpClient;
 import io.micronaut.http.client.annotation.Client;
 import io.micronaut.http.client.exceptions.ReadTimeoutException;
-import io.micronaut.http.uri.UriBuilder;
 import io.micronaut.retry.annotation.Retryable;
 import jakarta.inject.Singleton;
 import java.net.URI;
@@ -125,12 +124,9 @@ public class ConfluentCloudClient {
                                         ? tableflowTopic.getSpec().getErrorTopic()
                                         : null))));
 
-        URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
-                .path(TABLEFLOW_TOPICS_PATH)
-                .build();
-
-        HttpRequest<?> request =
-                HttpRequest.POST(uri, body).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
+        HttpRequest<?> request = HttpRequest.POST(
+                        URI.create(StringUtils.prependUri(CONFLUENT_CLOUD_API_URL, TABLEFLOW_TOPICS_PATH)), body)
+                .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
         return Mono.from(httpClient.retrieve(
                 request, Argument.of(TableflowTopicResponse.class), Argument.of(ConfluentCloudErrorResponse.class)));
@@ -162,16 +158,40 @@ public class ConfluentCloudClient {
                                         ? tableflowTopic.getSpec().getErrorTopic()
                                         : null))));
 
-        URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
-                .path(TABLEFLOW_TOPICS_PATH)
-                .path(tableflowTopic.getMetadata().getName())
-                .build();
-
-        HttpRequest<?> request =
-                HttpRequest.PATCH(uri, body).basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
+        HttpRequest<?> request = HttpRequest.PATCH(
+                        URI.create(StringUtils.prependUri(
+                                CONFLUENT_CLOUD_API_URL,
+                                TABLEFLOW_TOPICS_PATH + "/"
+                                        + tableflowTopic.getMetadata().getName())),
+                        body)
+                .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
         return Mono.from(httpClient.retrieve(
                 request, Argument.of(TableflowTopicResponse.class), Argument.of(ConfluentCloudErrorResponse.class)));
+    }
+
+    /**
+     * Disable Tableflow for a Kafka topic.
+     *
+     * @param kafkaCluster The Kafka cluster
+     * @param name The Kafka topic name
+     * @return Completion of the Confluent Cloud delete request
+     */
+    @Retryable(
+            delay = "${ns4kafka.retry.delay}",
+            attempts = "${ns4kafka.retry.attempt}",
+            multiplier = "${ns4kafka.retry.multiplier}",
+            includes = ReadTimeoutException.class)
+    public Mono<Void> deleteTableflowTopic(String kafkaCluster, String name) {
+        ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
+
+        HttpRequest<?> request = HttpRequest.DELETE(URI.create(StringUtils.prependUri(
+                        CONFLUENT_CLOUD_API_URL,
+                        TABLEFLOW_TOPICS_PATH + "/" + name + "?environment=" + config.getEnvironmentId()
+                                + "&spec.kafka_cluster=" + config.getClusterId())))
+                .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
+
+        return Mono.from(httpClient.retrieve(request, Argument.VOID, Argument.of(ConfluentCloudErrorResponse.class)));
     }
 
     /**
@@ -253,14 +273,12 @@ public class ConfluentCloudClient {
      */
     private Mono<TableflowTopicListResponse> listTableflowTopicsPage(
             ManagedClusterProperties.ConfluentCloudProperties config, @Nullable String pageToken) {
-        URI uri = UriBuilder.of(CONFLUENT_CLOUD_API_URL)
-                .path(TABLEFLOW_TOPICS_PATH)
-                .queryParam("environment", config.getEnvironmentId())
-                .queryParam("spec.kafka_cluster", config.getClusterId())
-                .queryParam("page_size", TABLEFLOW_PAGE_SIZE)
-                .build();
-
-        HttpRequest<?> request = HttpRequest.GET(pageToken == null ? uri : URI.create(uri + "&page_token=" + pageToken))
+        HttpRequest<?> request = HttpRequest.GET(URI.create(StringUtils.prependUri(
+                        CONFLUENT_CLOUD_API_URL,
+                        TABLEFLOW_TOPICS_PATH + "?environment=" + config.getEnvironmentId()
+                                + "&spec.kafka_cluster=" + config.getClusterId()
+                                + "&page_size=" + TABLEFLOW_PAGE_SIZE
+                                + (pageToken != null ? "&page_token=" + pageToken : ""))))
                 .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
         return Mono.from(httpClient.retrieve(request, TableflowTopicListResponse.class));

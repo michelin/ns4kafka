@@ -25,6 +25,7 @@ import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowCluste
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowDeltaWithManagedStorage;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopic;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopicRequired;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowSourceTopic;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 
 import com.michelin.ns4kafka.model.AccessControlEntry;
@@ -38,8 +39,11 @@ import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
+import com.michelin.ns4kafka.service.executor.TableflowTopicAsyncExecutor;
 import com.michelin.ns4kafka.util.RegexUtils;
+import io.micronaut.context.ApplicationContext;
 import io.micronaut.core.util.StringUtils;
+import io.micronaut.inject.qualifiers.Qualifiers;
 import jakarta.inject.Singleton;
 import java.util.ArrayList;
 import java.util.List;
@@ -61,6 +65,7 @@ public class TableflowTopicService {
     private final TopicService topicService;
     private final ConfluentCloudClient confluentCloudClient;
     private final TableflowTopicRepository tableflowTopicRepository;
+    private final ApplicationContext applicationContext;
     private final SchemaRegistryClient schemaRegistryClient;
     private final List<ManagedClusterProperties> managedClusterProperties;
 
@@ -71,6 +76,7 @@ public class TableflowTopicService {
      * @param topicService The topic service
      * @param confluentCloudClient The Confluent Cloud client
      * @param tableflowTopicRepository The Tableflow topic repository
+     * @param applicationContext The application context
      * @param schemaRegistryClient The Schema Registry client
      * @param managedClusterProperties The managed cluster properties
      */
@@ -79,12 +85,14 @@ public class TableflowTopicService {
             TopicService topicService,
             ConfluentCloudClient confluentCloudClient,
             TableflowTopicRepository tableflowTopicRepository,
+            ApplicationContext applicationContext,
             SchemaRegistryClient schemaRegistryClient,
             List<ManagedClusterProperties> managedClusterProperties) {
         this.aclService = aclService;
         this.topicService = topicService;
         this.confluentCloudClient = confluentCloudClient;
         this.tableflowTopicRepository = tableflowTopicRepository;
+        this.applicationContext = applicationContext;
         this.schemaRegistryClient = schemaRegistryClient;
         this.managedClusterProperties = managedClusterProperties;
     }
@@ -107,18 +115,29 @@ public class TableflowTopicService {
     }
 
     /**
+     * Find stored Tableflow topics owned by a namespace and matching the name filter.
+     *
+     * @param namespace The namespace
+     * @param name The name filter
+     * @return The matching Tableflow topics
+     */
+    public List<TableflowTopic> findByWildcardName(Namespace namespace, String name) {
+        List<String> nameFilterPatterns = RegexUtils.convertWildcardStringsToRegex(List.of(name));
+        return findAllForNamespace(namespace).stream()
+                .filter(tableflowTopic -> RegexUtils.isResourceCoveredByRegex(
+                        tableflowTopic.getMetadata().getName(), nameFilterPatterns))
+                .toList();
+    }
+
+    /**
      * Find all Tableflow topics of a given namespace, filtered by name, with their current Confluent Cloud status.
      *
      * @param namespace The namespace
      * @param name The name filter
      * @return The Tableflow topics
      */
-    public Flux<TableflowTopic> findByWildcardName(Namespace namespace, String name) {
-        List<String> nameFilterPatterns = RegexUtils.convertWildcardStringsToRegex(List.of(name));
-        List<TableflowTopic> tableflowTopics = findAllForNamespace(namespace).stream()
-                .filter(tableflowTopic -> RegexUtils.isResourceCoveredByRegex(
-                        tableflowTopic.getMetadata().getName(), nameFilterPatterns))
-                .toList();
+    public Flux<TableflowTopic> findByWildcardNameWithStatus(Namespace namespace, String name) {
+        List<TableflowTopic> tableflowTopics = findByWildcardName(namespace, name);
 
         if (tableflowTopics.isEmpty()
                 || managedClusterProperties.stream()
@@ -160,6 +179,27 @@ public class TableflowTopicService {
                                     .build();
                         })
                         .toList());
+    }
+
+    /**
+     * Remove a Tableflow topic from Ns4Kafka and disable Tableflow in Confluent Cloud. The Tableflow topic is restored
+     * in Ns4Kafka if Tableflow cannot be disabled.
+     *
+     * @param tableflowTopic The Tableflow topic
+     */
+    public void delete(TableflowTopic tableflowTopic) {
+        TableflowTopicAsyncExecutor executor = applicationContext.getBean(
+                TableflowTopicAsyncExecutor.class,
+                Qualifiers.byName(tableflowTopic.getMetadata().getCluster()));
+
+        tableflowTopicRepository.delete(tableflowTopic);
+
+        try {
+            executor.deleteTableflowTopic(tableflowTopic);
+        } catch (RuntimeException e) {
+            tableflowTopicRepository.create(tableflowTopic);
+            throw e;
+        }
     }
 
     /**
@@ -259,6 +299,13 @@ public class TableflowTopicService {
      */
     public List<String> validateTableflowTopic(Namespace namespace, TableflowTopic tableflowTopic) {
         List<String> validationErrors = new ArrayList<>();
+        if (topicService
+                .findByName(namespace, tableflowTopic.getMetadata().getName())
+                .isEmpty()) {
+            validationErrors.add(
+                    invalidTableflowSourceTopic(tableflowTopic.getMetadata().getName()));
+        }
+
         if (tableflowTopic.getSpec().getRetentionMs() < MIN_RETENTION_MS) {
             validationErrors.add(invalidFieldValidationAtLeast(
                     "retentionMs", tableflowTopic.getSpec().getRetentionMs().toString(), MIN_RETENTION_MS));

@@ -123,7 +123,6 @@ public class TopicService {
      * @return A list of topics
      */
     public List<Topic> findByWildcardName(Namespace namespace, String name) {
-
         List<String> nameFilterPatterns = RegexUtils.convertWildcardStringsToRegex(List.of(name));
         return findAllForNamespace(namespace).stream()
                 .filter(topic ->

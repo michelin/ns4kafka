@@ -19,7 +19,6 @@
 package com.michelin.ns4kafka.controller.tableflow;
 
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidOwner;
-import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowSourceTopic;
 import static io.micronaut.core.util.StringUtils.EMPTY_STRING;
 
 import com.michelin.ns4kafka.controller.generic.NamespacedResourceController;
@@ -27,18 +26,18 @@ import com.michelin.ns4kafka.model.AuditLog;
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource;
 import com.michelin.ns4kafka.model.TableflowTopic;
-import com.michelin.ns4kafka.model.TableflowTopic.TableflowTopicSpec;
-import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.TableflowTopicService;
 import com.michelin.ns4kafka.service.TopicService;
 import com.michelin.ns4kafka.util.enumation.ApplyStatus;
+import com.michelin.ns4kafka.util.enumation.Kind;
 import com.michelin.ns4kafka.util.exception.ResourceValidationException;
 import com.michelin.ns4kafka.validation.ValidationResult;
 import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
+import io.micronaut.http.annotation.Delete;
 import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.QueryValue;
@@ -47,6 +46,7 @@ import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.utils.SecurityService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -91,7 +91,7 @@ public class TableflowTopicController extends NamespacedResourceController {
      */
     @Get
     public Flux<TableflowTopic> list(String namespace, @QueryValue(defaultValue = "*") String name) {
-        return tableflowTopicService.findByWildcardName(getNamespace(namespace), name);
+        return tableflowTopicService.findByWildcardNameWithStatus(getNamespace(namespace), name);
     }
 
     /**
@@ -117,19 +117,10 @@ public class TableflowTopicController extends NamespacedResourceController {
             validationErrors.add(invalidOwner(tableflowTopic.getMetadata().getName()));
         }
 
-        Optional<Topic> existingTopic =
-                topicService.findByName(ns, tableflowTopic.getMetadata().getName());
-        if (existingTopic.isEmpty()) {
-            validationErrors.add(
-                    invalidTableflowSourceTopic(tableflowTopic.getMetadata().getName()));
-        }
-
         validationErrors.addAll(tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
 
         Optional<TableflowTopic> existingTableflowTopic = tableflowTopicService.findByName(
                 ns, tableflowTopic.getMetadata().getName());
-        TableflowTopicSpec existingSpec =
-                existingTableflowTopic.map(TableflowTopic::getSpec).orElse(null);
 
         if (ns.getSpec().getTableflowTopicValidator() != null) {
             ValidationResult validationResult =
@@ -148,7 +139,9 @@ public class TableflowTopicController extends NamespacedResourceController {
         }
 
         return tableflowTopicService
-                .validateSchemas(existingTopic.get())
+                .validateSchemas(topicService
+                        .findByName(ns, tableflowTopic.getMetadata().getName())
+                        .orElseThrow())
                 // Ns4Kafka storage is blocking; keep it outside the HTTP client event loop.
                 .publishOn(Schedulers.boundedElastic())
                 .map(errors -> {
@@ -164,17 +157,60 @@ public class TableflowTopicController extends NamespacedResourceController {
                                 existingTableflowTopic.get(), ApplyStatus.UNCHANGED, validationWarnings);
                     }
 
-                    ApplyStatus status = existingSpec == null ? ApplyStatus.CREATED : ApplyStatus.CHANGED;
+                    ApplyStatus status = existingTableflowTopic.isPresent() ? ApplyStatus.CHANGED : ApplyStatus.CREATED;
+
                     if (dryrun) {
                         return formatHttpResponse(tableflowTopic, status, validationWarnings);
                     }
 
                     TableflowTopic appliedTableflowTopic = tableflowTopicService.create(tableflowTopic);
                     sendEventLog(
-                            appliedTableflowTopic, status, existingSpec, appliedTableflowTopic.getSpec(), EMPTY_STRING);
+                            appliedTableflowTopic,
+                            status,
+                            existingTableflowTopic
+                                    .<Object>map(TableflowTopic::getSpec)
+                                    .orElse(null),
+                            appliedTableflowTopic.getSpec(),
+                            EMPTY_STRING);
 
                     return formatHttpResponse(appliedTableflowTopic, status, validationWarnings);
                 });
+    }
+
+    /**
+     * Disable Tableflow on the matching Kafka topics.
+     *
+     * @param namespace The namespace
+     * @param name The name filter
+     * @param dryrun Whether to preview the deletion
+     * @return The matching Tableflow topics
+     */
+    @Delete
+    public HttpResponse<List<TableflowTopic>> delete(
+            String namespace,
+            @QueryValue @NotBlank(message = "The Tableflow topic name parameter is required for deletion.") String name,
+            @QueryValue(defaultValue = "false") boolean dryrun) {
+        Namespace ns = getNamespace(namespace);
+        List<String> errors = tableflowTopicService.validateConfiguration(ns, name);
+        if (!errors.isEmpty()) {
+            throw new ResourceValidationException(Kind.TABLEFLOW_TOPIC, name, errors);
+        }
+
+        List<TableflowTopic> topics = tableflowTopicService.findByWildcardName(ns, name);
+        if (topics.isEmpty()) {
+            return HttpResponse.notFound();
+        }
+
+        if (dryrun) {
+            return HttpResponse.ok(topics);
+        }
+
+        topics.forEach(topic -> {
+            tableflowTopicService.delete(topic);
+            sendEventLog(topic, ApplyStatus.DELETED, topic.getSpec(), null, EMPTY_STRING);
+        });
+
+        return HttpResponse.ok(topics);
     }
 
     /**
