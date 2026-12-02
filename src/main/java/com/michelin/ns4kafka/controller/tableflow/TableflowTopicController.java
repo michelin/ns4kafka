@@ -49,6 +49,7 @@ import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.utils.SecurityService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -189,24 +190,29 @@ public class TableflowTopicController extends NamespacedResourceController {
      */
     @Delete
     public HttpResponse<List<TableflowTopic>> delete(
-            String namespace, @QueryValue String name, @QueryValue(defaultValue = "false") boolean dryrun) {
+            String namespace,
+            @QueryValue @NotBlank(message = "The Tableflow topic name parameter is required for deletion.") String name,
+            @QueryValue(defaultValue = "false") boolean dryrun) {
         Namespace ns = getNamespace(namespace);
-        List<TableflowTopic> topics = tableflowTopicService.findByWildcardName(ns, name);
-        if (topics.isEmpty()) {
-            return HttpResponse.notFound();
-        }
-
         List<String> errors = tableflowTopicService.validateConfiguration(ns, name);
         if (!errors.isEmpty()) {
             throw new ResourceValidationException(Kind.TABLEFLOW_TOPIC, name, errors);
+        }
+
+        List<TableflowTopic> topics = tableflowTopicService.findByWildcardName(ns, name);
+        if (topics.isEmpty()) {
+            return HttpResponse.notFound();
         }
 
         if (dryrun) {
             return HttpResponse.ok(topics);
         }
 
-        tableflowTopicService.deleteTableflowTopics(topics);
-        topics.forEach(topic -> sendEventLog(topic, ApplyStatus.DELETED, topic.getSpec(), null, EMPTY_STRING));
+        topics.forEach(topic -> {
+            tableflowTopicService.delete(topic);
+            sendEventLog(topic, ApplyStatus.DELETED, topic.getSpec(), null, EMPTY_STRING);
+        });
+
         return HttpResponse.ok(topics);
     }
 

@@ -49,7 +49,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Pattern;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -122,11 +121,10 @@ public class TableflowTopicService {
      * @return The matching Tableflow topics
      */
     public List<TableflowTopic> findByWildcardName(Namespace namespace, String name) {
-        // Only * and ? are wildcards. Treat the rest of the filter as a literal topic name.
-        Pattern filter =
-                Pattern.compile(Pattern.quote(name).replace("*", "\\E.*\\Q").replace("?", "\\E.\\Q"));
+        List<String> nameFilterPatterns = RegexUtils.convertWildcardStringsToRegex(List.of(name));
         return findAllForNamespace(namespace).stream()
-                .filter(topic -> filter.matcher(topic.getMetadata().getName()).matches())
+                .filter(tableflowTopic -> RegexUtils.isResourceCoveredByRegex(
+                        tableflowTopic.getMetadata().getName(), nameFilterPatterns))
                 .toList();
     }
 
@@ -138,11 +136,7 @@ public class TableflowTopicService {
      * @return The Tableflow topics
      */
     public Flux<TableflowTopic> findByWildcardNameWithStatus(Namespace namespace, String name) {
-        List<String> nameFilterPatterns = RegexUtils.convertWildcardStringsToRegex(List.of(name));
-        List<TableflowTopic> tableflowTopics = findAllForNamespace(namespace).stream()
-                .filter(tableflowTopic -> RegexUtils.isResourceCoveredByRegex(
-                        tableflowTopic.getMetadata().getName(), nameFilterPatterns))
-                .toList();
+        List<TableflowTopic> tableflowTopics = findByWildcardName(namespace, name);
 
         if (tableflowTopics.isEmpty()
                 || managedClusterProperties.stream()
@@ -187,20 +181,24 @@ public class TableflowTopicService {
     }
 
     /**
-     * Disable Tableflow in Confluent Cloud and remove the stored resources.
+     * Remove a Tableflow topic from Ns4Kafka and disable Tableflow in Confluent Cloud. The Tableflow topic is restored
+     * in Ns4Kafka if Tableflow cannot be disabled.
      *
-     * @param tableflowTopics The Tableflow topics
+     * @param tableflowTopic The Tableflow topic
      */
-    public void deleteTableflowTopics(List<TableflowTopic> tableflowTopics) {
-        if (tableflowTopics == null || tableflowTopics.isEmpty()) {
-            return;
-        }
-
+    public void delete(TableflowTopic tableflowTopic) {
         TableflowTopicAsyncExecutor executor = applicationContext.getBean(
                 TableflowTopicAsyncExecutor.class,
-                Qualifiers.byName(tableflowTopics.getFirst().getMetadata().getCluster()));
-        executor.deleteTableflowTopics(tableflowTopics);
-        tableflowTopics.forEach(tableflowTopicRepository::delete);
+                Qualifiers.byName(tableflowTopic.getMetadata().getCluster()));
+
+        tableflowTopicRepository.delete(tableflowTopic);
+
+        try {
+            executor.deleteTableflowTopic(tableflowTopic);
+        } catch (RuntimeException e) {
+            tableflowTopicRepository.create(tableflowTopic);
+            throw e;
+        }
     }
 
     /**

@@ -18,7 +18,9 @@
  */
 package com.michelin.ns4kafka.service.executor;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -74,21 +76,31 @@ class TableflowTopicAsyncExecutorTest {
     TableflowTopicAsyncExecutor tableflowTopicAsyncExecutor;
 
     @Test
-    void shouldContinueDeletingWhenATableflowTopicIsAlreadyAbsent() {
-        TableflowTopic first = TableflowTopic.builder()
-                .metadata(Resource.Metadata.builder().name("first").build())
-                .build();
-        TableflowTopic second = TableflowTopic.builder()
-                .metadata(Resource.Metadata.builder().name("second").build())
+    void shouldDeleteTableflowTopicWhenAlreadyAbsent() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name(TOPIC_NAME).build())
                 .build();
         when(managedClusterProperties.getName()).thenReturn(CLUSTER);
-        when(confluentCloudClient.deleteTableflowTopic(CLUSTER, "first"))
+        when(confluentCloudClient.deleteTableflowTopic(CLUSTER, TOPIC_NAME))
                 .thenReturn(Mono.error(new HttpClientResponseException("Not Found", HttpResponse.notFound())));
-        when(confluentCloudClient.deleteTableflowTopic(CLUSTER, "second")).thenReturn(Mono.empty());
 
-        tableflowTopicAsyncExecutor.deleteTableflowTopics(List.of(first, second));
+        assertDoesNotThrow(() -> tableflowTopicAsyncExecutor.deleteTableflowTopic(tableflowTopic));
+    }
 
-        verify(confluentCloudClient).deleteTableflowTopic(CLUSTER, "second");
+    @Test
+    void shouldNotDeleteTableflowTopicWhenConfluentCloudFails() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name(TOPIC_NAME).build())
+                .build();
+        when(managedClusterProperties.getName()).thenReturn(CLUSTER);
+        when(confluentCloudClient.deleteTableflowTopic(CLUSTER, TOPIC_NAME))
+                .thenReturn(Mono.error(new HttpClientResponseException("Error", HttpResponse.serverError())));
+
+        HttpClientResponseException exception = assertThrows(
+                HttpClientResponseException.class,
+                () -> tableflowTopicAsyncExecutor.deleteTableflowTopic(tableflowTopic));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, exception.getStatus());
     }
 
     @Test

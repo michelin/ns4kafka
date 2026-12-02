@@ -30,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -47,15 +49,19 @@ import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicReq
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import com.michelin.ns4kafka.service.client.schema.SchemaRegistryClient;
 import com.michelin.ns4kafka.service.client.schema.entities.SchemaResponse;
+import com.michelin.ns4kafka.service.executor.TableflowTopicAsyncExecutor;
+import io.micronaut.context.ApplicationContext;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
+import io.micronaut.inject.qualifiers.Qualifiers;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -75,6 +81,12 @@ class TableflowTopicServiceTest {
 
     @Mock
     TableflowTopicRepository tableflowTopicRepository;
+
+    @Mock
+    ApplicationContext applicationContext;
+
+    @Mock
+    TableflowTopicAsyncExecutor tableflowTopicAsyncExecutor;
 
     @Mock
     SchemaRegistryClient schemaRegistryClient;
@@ -779,5 +791,49 @@ class TableflowTopicServiceTest {
         assertEquals(
                 List.of(invalidImmutableValue("storage.kind", "BYOS")),
                 tableflowTopicService.validateTableflowTopicUpdate(existing, updated));
+    }
+
+    @Test
+    void shouldDeleteTableflowTopicBeforeDisablingTableflow() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        when(applicationContext.getBean(TableflowTopicAsyncExecutor.class, Qualifiers.byName("cloud")))
+                .thenReturn(tableflowTopicAsyncExecutor);
+
+        tableflowTopicService.delete(tableflowTopic);
+
+        InOrder inOrder = inOrder(tableflowTopicRepository, tableflowTopicAsyncExecutor);
+        inOrder.verify(tableflowTopicRepository).delete(tableflowTopic);
+        inOrder.verify(tableflowTopicAsyncExecutor).deleteTableflowTopic(tableflowTopic);
+        verify(tableflowTopicRepository, never()).create(tableflowTopic);
+    }
+
+    @Test
+    void shouldRestoreTableflowTopicWhenTableflowCannotBeDisabled() {
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("orders")
+                        .cluster("cloud")
+                        .build())
+                .build();
+        HttpClientResponseException error = new HttpClientResponseException("Error", HttpResponse.serverError());
+
+        when(applicationContext.getBean(TableflowTopicAsyncExecutor.class, Qualifiers.byName("cloud")))
+                .thenReturn(tableflowTopicAsyncExecutor);
+        doThrow(error).when(tableflowTopicAsyncExecutor).deleteTableflowTopic(tableflowTopic);
+
+        assertEquals(
+                error,
+                assertThrows(HttpClientResponseException.class, () -> tableflowTopicService.delete(tableflowTopic)));
+
+        InOrder inOrder = inOrder(tableflowTopicRepository, tableflowTopicAsyncExecutor);
+        inOrder.verify(tableflowTopicRepository).delete(tableflowTopic);
+        inOrder.verify(tableflowTopicAsyncExecutor).deleteTableflowTopic(tableflowTopic);
+        inOrder.verify(tableflowTopicRepository).create(tableflowTopic);
     }
 }

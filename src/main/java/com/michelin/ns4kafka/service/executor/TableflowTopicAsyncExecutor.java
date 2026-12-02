@@ -70,28 +70,24 @@ public class TableflowTopicAsyncExecutor {
     }
 
     /**
-     * Disable Tableflow for the given topics in Confluent Cloud.
+     * Disable Tableflow for the given topic in Confluent Cloud.
      *
-     * @param topics The Tableflow topics
+     * @param tableflowTopic The Tableflow topic
      */
-    public void deleteTableflowTopics(List<TableflowTopic> topics) {
-        Flux.fromIterable(topics)
-                .map(topic -> topic.getMetadata().getName())
-                .concatMap(name -> confluentCloudClient
-                        .deleteTableflowTopic(managedClusterProperties.getName(), name)
-                        // A retry may include topics already disabled by a previous request.
-                        .onErrorComplete(error -> error instanceof HttpClientResponseException response
-                                && response.code() == HttpStatus.NOT_FOUND.getCode())
-                        .doOnSuccess(_ -> log.info(
-                                "Success deleting Tableflow topic {} on cluster {}.",
-                                name,
-                                managedClusterProperties.getName()))
-                        .doOnError(error -> log.error(
-                                "Error while deleting Tableflow topic {} on cluster {}.",
-                                name,
-                                managedClusterProperties.getName(),
-                                error)))
-                .then()
+    public void deleteTableflowTopic(TableflowTopic tableflowTopic) {
+        String name = tableflowTopic.getMetadata().getName();
+        confluentCloudClient
+                .deleteTableflowTopic(managedClusterProperties.getName(), name)
+                // Tableflow may already be disabled, e.g. by a previous failed request
+                .onErrorComplete(error -> error instanceof HttpClientResponseException response
+                        && response.code() == HttpStatus.NOT_FOUND.getCode())
+                .doOnSuccess(_ -> log.info(
+                        "Success deleting Tableflow topic {} on cluster {}.", name, managedClusterProperties.getName()))
+                .doOnError(error -> log.error(
+                        "Error while deleting Tableflow topic {} on cluster {}.",
+                        name,
+                        managedClusterProperties.getName(),
+                        error))
                 .block();
     }
 
