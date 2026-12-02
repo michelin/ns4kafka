@@ -34,16 +34,13 @@ import io.micronaut.core.util.StringUtils;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.client.HttpClient;
 import io.micronaut.http.client.annotation.Client;
-import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.http.client.exceptions.ReadTimeoutException;
 import io.micronaut.retry.annotation.Retryable;
 import jakarta.inject.Singleton;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
-import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import reactor.core.publisher.Flux;
@@ -194,31 +191,7 @@ public class ConfluentCloudClient {
                                 + "&spec.kafka_cluster=" + config.getClusterId())))
                 .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
-        return Mono.from(httpClient.retrieve(request, Argument.VOID, Argument.of(ConfluentCloudErrorResponse.class)))
-                .onErrorMap(
-                        HttpClientResponseException.class,
-                        error ->
-                                new HttpClientResponseException(errorMessage(error), error, error.getResponse(), null));
-    }
-
-    /**
-     * Extract the provider error details, falling back to the original exception message.
-     *
-     * @param error The client failure
-     * @return The error message
-     */
-    private static String errorMessage(HttpClientResponseException error) {
-        String fallback = Objects.toString(error.getMessage(), error.getClass().getName());
-        return error.getResponse()
-                .getBody(ConfluentCloudErrorResponse.class)
-                .map(ConfluentCloudErrorResponse::errors)
-                .map(errors -> errors.stream()
-                        .filter(Objects::nonNull)
-                        .map(ConfluentCloudErrorResponse.Error::detail)
-                        .filter(StringUtils::isNotEmpty)
-                        .collect(Collectors.joining(", ")))
-                .filter(StringUtils::isNotEmpty)
-                .orElse(fallback);
+        return Mono.from(httpClient.retrieve(request, Argument.VOID, Argument.of(ConfluentCloudErrorResponse.class)));
     }
 
     /**

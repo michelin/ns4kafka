@@ -19,7 +19,6 @@
 package com.michelin.ns4kafka.controller.tableflow;
 
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidOwner;
-import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowSourceTopic;
 import static io.micronaut.core.util.StringUtils.EMPTY_STRING;
 
 import com.michelin.ns4kafka.controller.generic.NamespacedResourceController;
@@ -27,8 +26,6 @@ import com.michelin.ns4kafka.model.AuditLog;
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource;
 import com.michelin.ns4kafka.model.TableflowTopic;
-import com.michelin.ns4kafka.model.TableflowTopic.TableflowTopicSpec;
-import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.TableflowTopicService;
 import com.michelin.ns4kafka.service.TopicService;
@@ -120,19 +117,10 @@ public class TableflowTopicController extends NamespacedResourceController {
             validationErrors.add(invalidOwner(tableflowTopic.getMetadata().getName()));
         }
 
-        Optional<Topic> existingTopic =
-                topicService.findByName(ns, tableflowTopic.getMetadata().getName());
-        if (existingTopic.isEmpty()) {
-            validationErrors.add(
-                    invalidTableflowSourceTopic(tableflowTopic.getMetadata().getName()));
-        }
-
         validationErrors.addAll(tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
 
         Optional<TableflowTopic> existingTableflowTopic = tableflowTopicService.findByName(
                 ns, tableflowTopic.getMetadata().getName());
-        TableflowTopicSpec existingSpec =
-                existingTableflowTopic.map(TableflowTopic::getSpec).orElse(null);
 
         if (ns.getSpec().getTableflowTopicValidator() != null) {
             ValidationResult validationResult =
@@ -151,7 +139,9 @@ public class TableflowTopicController extends NamespacedResourceController {
         }
 
         return tableflowTopicService
-                .validateSchemas(existingTopic.get())
+                .validateSchemas(topicService
+                        .findByName(ns, tableflowTopic.getMetadata().getName())
+                        .orElseThrow())
                 // Ns4Kafka storage is blocking; keep it outside the HTTP client event loop.
                 .publishOn(Schedulers.boundedElastic())
                 .map(errors -> {
@@ -167,14 +157,21 @@ public class TableflowTopicController extends NamespacedResourceController {
                                 existingTableflowTopic.get(), ApplyStatus.UNCHANGED, validationWarnings);
                     }
 
-                    ApplyStatus status = existingSpec == null ? ApplyStatus.CREATED : ApplyStatus.CHANGED;
+                    ApplyStatus status = existingTableflowTopic.isPresent() ? ApplyStatus.CHANGED : ApplyStatus.CREATED;
+
                     if (dryrun) {
                         return formatHttpResponse(tableflowTopic, status, validationWarnings);
                     }
 
                     TableflowTopic appliedTableflowTopic = tableflowTopicService.create(tableflowTopic);
                     sendEventLog(
-                            appliedTableflowTopic, status, existingSpec, appliedTableflowTopic.getSpec(), EMPTY_STRING);
+                            appliedTableflowTopic,
+                            status,
+                            existingTableflowTopic
+                                    .<Object>map(TableflowTopic::getSpec)
+                                    .orElse(null),
+                            appliedTableflowTopic.getSpec(),
+                            EMPTY_STRING);
 
                     return formatHttpResponse(appliedTableflowTopic, status, validationWarnings);
                 });

@@ -23,7 +23,6 @@ import com.michelin.ns4kafka.model.TableflowTopic;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
-import com.michelin.ns4kafka.service.client.confluent.entities.ConfluentCloudErrorResponse;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.TableflowTopicResponse;
 import io.micronaut.context.annotation.EachBean;
@@ -186,25 +185,16 @@ public class TableflowTopicAsyncExecutor {
                                 tableflowTopic.getMetadata().getName(),
                                 managedClusterProperties.getName()))
                         .onErrorResume(e -> {
-                            String errorMessage = e instanceof HttpClientResponseException responseException
-                                    ? responseException
-                                            .getResponse()
-                                            .getBody(ConfluentCloudErrorResponse.class)
-                                            .filter(error -> error.errors() != null)
-                                            .map(error -> error.errors().stream()
-                                                    .map(ConfluentCloudErrorResponse.Error::detail)
-                                                    .collect(Collectors.joining(", ")))
-                                            .orElse(responseException.getMessage())
-                                    : Objects.toString(
-                                            e.getMessage(), e.getClass().getName());
-
                             log.error(
                                     "Error while creating Tableflow topic {} on cluster {}.",
                                     tableflowTopic.getMetadata().getName(),
                                     managedClusterProperties.getName(),
                                     e);
 
-                            applyErrors.put(tableflowTopic.getMetadata().getName(), errorMessage);
+                            applyErrors.put(
+                                    tableflowTopic.getMetadata().getName(),
+                                    Objects.toString(
+                                            e.getMessage(), e.getClass().getName()));
                             return Mono.empty();
                         }))
                 .then(Mono.fromSupplier(() -> applyErrors));
@@ -227,25 +217,16 @@ public class TableflowTopicAsyncExecutor {
                                 tableflowTopic.getMetadata().getName(),
                                 managedClusterProperties.getName()))
                         .onErrorResume(e -> {
-                            String errorMessage = e instanceof HttpClientResponseException responseException
-                                    ? responseException
-                                            .getResponse()
-                                            .getBody(ConfluentCloudErrorResponse.class)
-                                            .filter(error -> error.errors() != null)
-                                            .map(error -> error.errors().stream()
-                                                    .map(ConfluentCloudErrorResponse.Error::detail)
-                                                    .collect(Collectors.joining(", ")))
-                                            .orElse(responseException.getMessage())
-                                    : Objects.toString(
-                                            e.getMessage(), e.getClass().getName());
-
                             log.error(
                                     "Error while updating Tableflow topic {} on cluster {}.",
                                     tableflowTopic.getMetadata().getName(),
                                     managedClusterProperties.getName(),
                                     e);
 
-                            applyErrors.put(tableflowTopic.getMetadata().getName(), errorMessage);
+                            applyErrors.put(
+                                    tableflowTopic.getMetadata().getName(),
+                                    Objects.toString(
+                                            e.getMessage(), e.getClass().getName()));
                             return Mono.empty();
                         }))
                 .then(Mono.fromSupplier(() -> applyErrors));

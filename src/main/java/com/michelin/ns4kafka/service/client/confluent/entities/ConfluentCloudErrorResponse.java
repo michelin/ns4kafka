@@ -18,14 +18,41 @@
  */
 package com.michelin.ns4kafka.service.client.confluent.entities;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import io.micronaut.core.naming.Described;
+import io.micronaut.core.util.StringUtils;
 import io.micronaut.serde.annotation.Serdeable;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import lombok.Builder;
+import org.jspecify.annotations.Nullable;
 
 /** Confluent Cloud error response. */
 @Builder
 @Serdeable
-public record ConfluentCloudErrorResponse(List<Error> errors) {
+public record ConfluentCloudErrorResponse(List<Error> errors) implements Described {
+    /**
+     * Join the error details, so they are used as the message of the HTTP client exception.
+     *
+     * @return The error details, or null if there are none
+     */
+    @Override
+    @JsonIgnore
+    public @Nullable String getDescription() {
+        if (errors == null) {
+            return null;
+        }
+
+        String description = errors.stream()
+                .filter(Objects::nonNull)
+                .map(Error::detail)
+                .filter(StringUtils::isNotEmpty)
+                .collect(Collectors.joining(", "));
+
+        return description.isEmpty() ? null : description;
+    }
+
     /** Confluent Cloud error. */
     @Builder
     @Serdeable

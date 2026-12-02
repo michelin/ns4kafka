@@ -25,6 +25,7 @@ import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowCluste
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowDeltaWithManagedStorage;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopic;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopicRequired;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowSourceTopic;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 
 import com.michelin.ns4kafka.model.AccessControlEntry;
@@ -298,6 +299,13 @@ public class TableflowTopicService {
      */
     public List<String> validateTableflowTopic(Namespace namespace, TableflowTopic tableflowTopic) {
         List<String> validationErrors = new ArrayList<>();
+        if (topicService
+                .findByName(namespace, tableflowTopic.getMetadata().getName())
+                .isEmpty()) {
+            validationErrors.add(
+                    invalidTableflowSourceTopic(tableflowTopic.getMetadata().getName()));
+        }
+
         if (tableflowTopic.getSpec().getRetentionMs() < MIN_RETENTION_MS) {
             validationErrors.add(invalidFieldValidationAtLeast(
                     "retentionMs", tableflowTopic.getSpec().getRetentionMs().toString(), MIN_RETENTION_MS));

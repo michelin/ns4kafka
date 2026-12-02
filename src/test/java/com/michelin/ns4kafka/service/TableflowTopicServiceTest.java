@@ -24,6 +24,7 @@ import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidOwner;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowDeltaWithManagedStorage;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopic;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowErrorTopicRequired;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowSourceTopic;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -589,6 +590,8 @@ class TableflowTopicServiceTest {
                         .build())
                 .build();
 
+        when(topicService.findByName(ns, "orders"))
+                .thenReturn(Optional.of(Topic.builder().build()));
         when(topicService.isNamespaceOwnerOfTopic("sales", "sales.errors")).thenReturn(true);
         when(topicService.findByName(ns, "sales.errors")).thenReturn(Optional.of(topic));
 
@@ -613,6 +616,8 @@ class TableflowTopicServiceTest {
                         .build())
                 .build();
 
+        when(topicService.findByName(ns, "orders"))
+                .thenReturn(Optional.of(Topic.builder().build()));
         assertTrue(
                 tableflowTopicService.validateTableflowTopic(ns, tableflowTopic).isEmpty());
     }
@@ -636,6 +641,8 @@ class TableflowTopicServiceTest {
                         .build())
                 .build();
 
+        when(topicService.findByName(ns, "orders"))
+                .thenReturn(Optional.of(Topic.builder().build()));
         assertEquals(
                 List.of(invalidFieldValidationAtLeast("retentionMs", "86399999", 86400000L)),
                 tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
@@ -659,6 +666,8 @@ class TableflowTopicServiceTest {
                         .build())
                 .build();
 
+        when(topicService.findByName(ns, "orders"))
+                .thenReturn(Optional.of(Topic.builder().build()));
         assertEquals(
                 List.of(invalidTableflowDeltaWithManagedStorage()),
                 tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
@@ -684,6 +693,8 @@ class TableflowTopicServiceTest {
                         .build())
                 .build();
 
+        when(topicService.findByName(ns, "orders"))
+                .thenReturn(Optional.of(Topic.builder().build()));
         assertEquals(
                 List.of(invalidTableflowErrorTopicRequired()),
                 tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
@@ -709,6 +720,8 @@ class TableflowTopicServiceTest {
                         .build())
                 .build();
 
+        when(topicService.findByName(ns, "orders"))
+                .thenReturn(Optional.of(Topic.builder().build()));
         when(topicService.isNamespaceOwnerOfTopic("sales", "other.errors")).thenReturn(false);
 
         assertEquals(
@@ -736,11 +749,38 @@ class TableflowTopicServiceTest {
                         .build())
                 .build();
 
+        when(topicService.findByName(ns, "orders"))
+                .thenReturn(Optional.of(Topic.builder().build()));
         when(topicService.isNamespaceOwnerOfTopic("sales", "sales.errors")).thenReturn(true);
         when(topicService.findByName(ns, "sales.errors")).thenReturn(Optional.empty());
 
         assertEquals(
                 List.of(invalidTableflowErrorTopic("sales.errors")),
+                tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
+    }
+
+    @Test
+    void shouldNotValidateTableflowTopicWhenSourceTopicDoesNotExist() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("sales")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .storage(
+                                TableflowTopic.Storage.builder().kind("Managed").build())
+                        .build())
+                .build();
+
+        when(topicService.findByName(ns, "orders")).thenReturn(Optional.empty());
+
+        assertEquals(
+                List.of(invalidTableflowSourceTopic("orders")),
                 tableflowTopicService.validateTableflowTopic(ns, tableflowTopic));
     }
 

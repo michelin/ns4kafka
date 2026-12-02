@@ -18,14 +18,18 @@
  */
 package com.michelin.ns4kafka.controller.tableflow;
 
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowClusterConfiguration;
 import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidTableflowValueSchema;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.michelin.ns4kafka.model.AuditLog;
@@ -42,6 +46,7 @@ import com.michelin.ns4kafka.validation.FieldValidationException;
 import com.michelin.ns4kafka.validation.ResourceValidator;
 import com.michelin.ns4kafka.validation.TableflowTopicValidator;
 import io.micronaut.context.event.ApplicationEventPublisher;
+import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.security.utils.SecurityService;
@@ -427,7 +432,9 @@ class TableflowTopicControllerTest {
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
         when(tableflowTopicService.validateConfiguration(ns, "orders"))
                 .thenReturn(List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."));
-        when(topicService.findByName(ns, "orders")).thenReturn(Optional.empty());
+        when(tableflowTopicService.validateTableflowTopic(ns, request))
+                .thenReturn(
+                        List.of("Invalid value \"orders\" for field \"name\": a topic with the same name must exist."));
 
         StepVerifier.create(tableflowTopicController.apply("test", request, false))
                 .consumeErrorWith(error -> {
@@ -590,10 +597,6 @@ class TableflowTopicControllerTest {
                                 .build())
                         .build())
                 .build();
-        Topic source = Topic.builder()
-                .metadata(
-                        Resource.Metadata.builder().name("orders").generation(1).build())
-                .build();
         TableflowTopic stored = TableflowTopic.builder()
                 .metadata(Resource.Metadata.builder().name("orders").build())
                 .spec(TableflowTopic.TableflowTopicSpec.builder()
@@ -613,7 +616,6 @@ class TableflowTopicControllerTest {
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
-        when(topicService.findByName(ns, "orders")).thenReturn(Optional.of(source));
         when(tableflowTopicService.findByName(ns, "orders")).thenReturn(Optional.of(stored));
         when(tableflowTopicService.validateTableflowTopicUpdate(stored, request))
                 .thenReturn(List.of("Immutable error"));
@@ -744,5 +746,106 @@ class TableflowTopicControllerTest {
                 .verifyComplete();
 
         verify(tableflowTopicService, never()).create(any());
+    }
+
+    @Test
+    void shouldDeleteTableflowTopics() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .build();
+        TableflowTopic orders = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .build())
+                .build();
+        TableflowTopic ordersV2 = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders-v2").build())
+                .spec(TableflowTopic.TableflowTopicSpec.builder()
+                        .tableFormats(Set.of("ICEBERG"))
+                        .build())
+                .build();
+
+        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
+        when(tableflowTopicService.validateConfiguration(ns, "orders*")).thenReturn(List.of());
+        when(tableflowTopicService.findByWildcardName(ns, "orders*")).thenReturn(List.of(orders, ordersV2));
+        when(securityService.username()).thenReturn(Optional.of("test-user"));
+        when(securityService.hasRole(ResourceBasedSecurityRule.IS_ADMIN)).thenReturn(false);
+
+        HttpResponse<List<TableflowTopic>> response = tableflowTopicController.delete("test", "orders*", false);
+
+        assertEquals(HttpStatus.OK, response.getStatus());
+        assertEquals(List.of(orders, ordersV2), response.body());
+        verify(tableflowTopicService).delete(orders);
+        verify(tableflowTopicService).delete(ordersV2);
+        verify(applicationEventPublisher, times(2)).publishEvent(any());
+    }
+
+    @Test
+    void shouldDeleteTableflowTopicsInDryRunMode() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .build();
+        TableflowTopic tableflowTopic = TableflowTopic.builder()
+                .metadata(Resource.Metadata.builder().name("orders").build())
+                .build();
+
+        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
+        when(tableflowTopicService.validateConfiguration(ns, "orders")).thenReturn(List.of());
+        when(tableflowTopicService.findByWildcardName(ns, "orders")).thenReturn(List.of(tableflowTopic));
+
+        HttpResponse<List<TableflowTopic>> response = tableflowTopicController.delete("test", "orders", true);
+
+        assertEquals(HttpStatus.OK, response.getStatus());
+        assertEquals(List.of(tableflowTopic), response.body());
+        verify(tableflowTopicService, never()).delete(any());
+        verifyNoInteractions(applicationEventPublisher);
+    }
+
+    @Test
+    void shouldNotDeleteTableflowTopicsWhenNotFound() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
+        when(tableflowTopicService.validateConfiguration(ns, "orders")).thenReturn(List.of());
+        when(tableflowTopicService.findByWildcardName(ns, "orders")).thenReturn(List.of());
+
+        HttpResponse<List<TableflowTopic>> response = tableflowTopicController.delete("test", "orders", false);
+
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatus());
+        verify(tableflowTopicService, never()).delete(any());
+        verifyNoInteractions(applicationEventPublisher);
+    }
+
+    @Test
+    void shouldNotDeleteTableflowTopicsWhenClusterDoesNotManageTableflow() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("cloud")
+                        .build())
+                .build();
+
+        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
+        when(tableflowTopicService.validateConfiguration(ns, "orders"))
+                .thenReturn(List.of(invalidTableflowClusterConfiguration("orders")));
+
+        ResourceValidationException exception = assertThrows(
+                ResourceValidationException.class, () -> tableflowTopicController.delete("test", "orders", false));
+
+        assertEquals(List.of(invalidTableflowClusterConfiguration("orders")), exception.getValidationErrors());
+        verify(tableflowTopicService, never()).findByWildcardName(any(), any());
+        verify(tableflowTopicService, never()).delete(any());
     }
 }
