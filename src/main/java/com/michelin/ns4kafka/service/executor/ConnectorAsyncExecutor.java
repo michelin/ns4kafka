@@ -30,6 +30,8 @@ import com.michelin.ns4kafka.service.client.connect.entities.ConnectorInfo;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorSpecs;
 import io.micronaut.context.annotation.EachBean;
 import jakarta.inject.Singleton;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
@@ -40,6 +42,9 @@ import reactor.core.publisher.Mono;
 @EachBean(ManagedClusterProperties.class)
 @Singleton
 public class ConnectorAsyncExecutor {
+    private static final String INITIAL_STATE = "initial_state";
+    private static final String STOPPED = "STOPPED";
+
     private final ManagedClusterProperties managedClusterProperties;
     private final ConnectorRepository connectorRepository;
     private final KafkaConnectClient kafkaConnectClient;
@@ -93,14 +98,24 @@ public class ConnectorAsyncExecutor {
      * @param connector The connector to deploy
      */
     private Mono<ConnectorInfo> deployConnector(Connector connector) {
+        // "initial_state" is only used by Ns4Kafka, it is not sent to Kafka Connect
+        Map<String, String> config = new HashMap<>(connector.getSpec().getConfig());
+        boolean stopAfterCreation = STOPPED.equalsIgnoreCase(config.remove(INITIAL_STATE)) && !connector.isCreated();
+
         return kafkaConnectClient
                 .createOrUpdate(
                         managedClusterProperties.getName(),
                         connector.getSpec().getConnectCluster(),
                         connector.getMetadata().getName(),
-                        ConnectorSpecs.builder()
-                                .config(connector.getSpec().getConfig())
-                                .build())
+                        ConnectorSpecs.builder().config(config).build())
+                .flatMap(connectorInfo -> stopAfterCreation
+                        ? kafkaConnectClient
+                                .stop(
+                                        managedClusterProperties.getName(),
+                                        connector.getSpec().getConnectCluster(),
+                                        connector.getMetadata().getName())
+                                .thenReturn(connectorInfo)
+                        : Mono.just(connectorInfo))
                 .doOnSuccess(_ -> {
                     Optional<Connector> existingConnector = namespaceService
                             .findByName(connector.getMetadata().getNamespace())
