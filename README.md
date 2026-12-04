@@ -440,14 +440,18 @@ ns4kafka:
 
 | Property                            | Type    | Required | Description                                                                                        |
 |-------------------------------------|---------|----------|----------------------------------------------------------------------------------------------------|
-| manage-rbac                         | boolean | No       | **Deprecated since 1.23.** Use `manage-acls` and set `permissionMode: RBAC` on namespaces instead. |
 | confluent-cloud.organization-id     | string  | No       | Confluent Cloud organization ID.                                                                   |
 | confluent-cloud.environment-id      | string  | No       | Confluent Cloud environment ID.                                                                    |
 | confluent-cloud.cluster-id          | string  | No       | Confluent Cloud cluster ID.                                                                        |
-| confluent-cloud.basic-auth-username | string  | No       | Global or Cloud resource management API key.                                                       |
-| confluent-cloud.basic-auth-password | string  | No       | Global or Cloud resource management API secret.                                                    |
+| confluent-cloud.basic-auth-username | string  | No       | Confluent Cloud API key.                                                                           |
+| confluent-cloud.basic-auth-password | string  | No       | Confluent Cloud API secret.                                                                        |
 
-The API key can either be a global key or a Cloud resource management key. See [API key resource scopes](https://docs.confluent.io/cloud/current/security/authenticate/workload-identities/service-accounts/api-keys/overview.html#resource-scopes).
+The API key scope depends on the synchronized resources:
+
+- Role bindings require a Cloud resource management API key.
+- Tableflow requires a Tableflow API key.
+
+A global API key can be used for both. See [API key resource scopes](https://docs.confluent.io/cloud/current/security/authenticate/workload-identities/service-accounts/api-keys/overview.html#resource-scopes).
 
 ### Audit Log
 
