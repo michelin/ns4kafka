@@ -84,6 +84,20 @@ public class Connector extends Resource {
 
         @NotNull @JsonInclude(value = JsonInclude.Include.NON_ABSENT)
         private Map<String, String> config;
+
+        /**
+         * The state in which the connector is created on Kafka Connect. Only used at the creation of the connector. If
+         * not set, the connector is created in the default Kafka Connect state (RUNNING).
+         */
+        @JsonInclude(value = JsonInclude.Include.NON_NULL)
+        private InitialState initialState;
+    }
+
+    /** Connector initial state, as supported by the Kafka Connect {@code POST /connectors} endpoint. */
+    public enum InitialState {
+        RUNNING,
+        PAUSED,
+        STOPPED
     }
 
     /** Connector status. */

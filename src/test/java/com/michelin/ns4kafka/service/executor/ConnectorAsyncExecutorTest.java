@@ -21,6 +21,7 @@ package com.michelin.ns4kafka.service.executor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -35,6 +36,10 @@ import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.client.connect.KafkaConnectClient;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorInfo;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorSpecs;
+import com.michelin.ns4kafka.service.client.connect.entities.CreateConnectorRequest;
+import io.micronaut.http.HttpResponse;
+import io.micronaut.http.HttpStatus;
+import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
@@ -44,6 +49,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -304,5 +310,136 @@ class ConnectorAsyncExecutorTest {
 
         verify(connectorRepository, never()).create(any());
         verify(connectorRepository, never()).delete(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Connector.InitialState.class)
+    void shouldCreateConnectorDirectlyInInitialState(Connector.InitialState initialState) {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("namespace")
+                        .cluster("local")
+                        .build())
+                .build();
+
+        Connector connector = Connector.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("connect1")
+                        .namespace("namespace")
+                        .status(Resource.Metadata.Status.ofPending())
+                        .updateTimestamp(Date.from(instant))
+                        .generation(0)
+                        .build())
+                .spec(Connector.ConnectorSpec.builder()
+                        .connectCluster("connect-cluster")
+                        .config(Map.of("connector.class", "io.connect.MyConnector"))
+                        .initialState(initialState)
+                        .build())
+                .build();
+
+        when(managedClusterProperties.isManageConnectors()).thenReturn(true);
+        when(managedClusterProperties.getName()).thenReturn("local");
+        when(connectorRepository.findAllForCluster("local")).thenReturn(List.of(connector));
+        when(kafkaConnectClient.create(anyString(), anyString(), any(CreateConnectorRequest.class)))
+                .thenReturn(Mono.just(new ConnectorInfo("connect1", Map.of(), List.of(), null)));
+        when(namespaceService.findByName("namespace")).thenReturn(Optional.of(namespace));
+        when(connectorService.findByName(namespace, "connect1")).thenReturn(Optional.empty());
+
+        StepVerifier.create(connectorAsyncExecutor.run()).expectNextCount(1).verifyComplete();
+
+        verify(kafkaConnectClient)
+                .create(
+                        eq("local"),
+                        eq("connect-cluster"),
+                        argThat(request -> request.name().equals("connect1")
+                                && request.initialState() == initialState
+                                && request.config().equals(Map.of("connector.class", "io.connect.MyConnector"))));
+        verify(kafkaConnectClient, never()).createOrUpdate(anyString(), anyString(), anyString(), any());
+        verify(kafkaConnectClient, never()).stop(anyString(), anyString(), anyString());
+        verify(connectorRepository).create(argThat(c -> c.isSuccess() && c.isCreated()));
+    }
+
+    @Test
+    void shouldFallBackOnUpdateWhenCreatingInInitialStateAndConnectorAlreadyExists() {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("namespace")
+                        .cluster("local")
+                        .build())
+                .build();
+
+        Connector connector = Connector.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("connect1")
+                        .namespace("namespace")
+                        .status(Resource.Metadata.Status.ofPending())
+                        .updateTimestamp(Date.from(instant))
+                        .generation(0)
+                        .build())
+                .spec(Connector.ConnectorSpec.builder()
+                        .connectCluster("connect-cluster")
+                        .config(Map.of("connector.class", "io.connect.MyConnector"))
+                        .initialState(Connector.InitialState.STOPPED)
+                        .build())
+                .build();
+
+        when(managedClusterProperties.isManageConnectors()).thenReturn(true);
+        when(managedClusterProperties.getName()).thenReturn("local");
+        when(connectorRepository.findAllForCluster("local")).thenReturn(List.of(connector));
+        when(kafkaConnectClient.create(anyString(), anyString(), any(CreateConnectorRequest.class)))
+                .thenReturn(Mono.error(
+                        new HttpClientResponseException("Conflict", HttpResponse.status(HttpStatus.CONFLICT))));
+        when(kafkaConnectClient.createOrUpdate(anyString(), anyString(), anyString(), any(ConnectorSpecs.class)))
+                .thenReturn(Mono.just(new ConnectorInfo("connect1", Map.of(), List.of(), null)));
+        when(namespaceService.findByName("namespace")).thenReturn(Optional.of(namespace));
+        when(connectorService.findByName(namespace, "connect1")).thenReturn(Optional.empty());
+
+        StepVerifier.create(connectorAsyncExecutor.run()).expectNextCount(1).verifyComplete();
+
+        verify(kafkaConnectClient)
+                .createOrUpdate(
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        argThat(specs -> specs.config().equals(Map.of("connector.class", "io.connect.MyConnector"))));
+        verify(connectorRepository).create(argThat(c -> c.isSuccess() && c.isCreated()));
+    }
+
+    @Test
+    void shouldUpdateExistingConnectorIgnoringInitialState() {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("namespace")
+                        .cluster("local")
+                        .build())
+                .build();
+
+        Connector connector = Connector.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("connect1")
+                        .namespace("namespace")
+                        .status(Resource.Metadata.Status.ofPending())
+                        .updateTimestamp(Date.from(instant))
+                        .generation(1)
+                        .build())
+                .spec(Connector.ConnectorSpec.builder()
+                        .connectCluster("connect-cluster")
+                        .config(Map.of("connector.class", "io.connect.MyConnector"))
+                        .initialState(Connector.InitialState.STOPPED)
+                        .build())
+                .build();
+
+        when(managedClusterProperties.isManageConnectors()).thenReturn(true);
+        when(managedClusterProperties.getName()).thenReturn("local");
+        when(connectorRepository.findAllForCluster("local")).thenReturn(List.of(connector));
+        when(kafkaConnectClient.createOrUpdate(anyString(), anyString(), anyString(), any(ConnectorSpecs.class)))
+                .thenReturn(Mono.just(new ConnectorInfo("connect1", Map.of(), List.of(), null)));
+        when(namespaceService.findByName("namespace")).thenReturn(Optional.of(namespace));
+        when(connectorService.findByName(namespace, "connect1")).thenReturn(Optional.empty());
+
+        StepVerifier.create(connectorAsyncExecutor.run()).expectNextCount(1).verifyComplete();
+
+        verify(kafkaConnectClient, never()).create(anyString(), anyString(), any());
+        verify(kafkaConnectClient, never()).stop(anyString(), anyString(), anyString());
     }
 }

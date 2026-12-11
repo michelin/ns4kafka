@@ -30,6 +30,7 @@ import com.michelin.ns4kafka.service.client.connect.entities.ConnectorPluginInfo
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorSpecs;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorStateInfo;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorStatus;
+import com.michelin.ns4kafka.service.client.connect.entities.CreateConnectorRequest;
 import com.michelin.ns4kafka.service.client.connect.entities.ServerInfo;
 import com.michelin.ns4kafka.util.EncryptionUtils;
 import com.michelin.ns4kafka.util.exception.ResourceValidationException;
@@ -170,6 +171,31 @@ public class KafkaConnectClient {
         HttpRequest<?> request = HttpRequest.PUT(
                         URI.create(StringUtils.prependUri(config.getUrl(), CONNECTORS + encodedConnector + "/config")),
                         connectorSpecs)
+                .basicAuth(config.getUsername(), config.getPassword());
+
+        return Mono.from(httpClient.retrieve(request, ConnectorInfo.class));
+    }
+
+    /**
+     * Create a connector in a given initial state using the {@code POST /connectors} endpoint. Fails with a 409
+     * Conflict if the connector already exists.
+     *
+     * @param kafkaCluster The Kafka cluster
+     * @param connectCluster The Kafka Connect
+     * @param createConnectorRequest The connector creation request
+     * @return The creation response
+     */
+    @Retryable(
+            delay = "${ns4kafka.retry.delay}",
+            attempts = "${ns4kafka.retry.attempt}",
+            multiplier = "${ns4kafka.retry.multiplier}",
+            includes = ReadTimeoutException.class)
+    public Mono<ConnectorInfo> create(
+            String kafkaCluster, String connectCluster, CreateConnectorRequest createConnectorRequest) {
+        KafkaConnectHttpConfig config = getKafkaConnectConfig(kafkaCluster, connectCluster);
+
+        HttpRequest<?> request = HttpRequest.POST(
+                        URI.create(StringUtils.prependUri(config.getUrl(), "/connectors")), createConnectorRequest)
                 .basicAuth(config.getUsername(), config.getPassword());
 
         return Mono.from(httpClient.retrieve(request, ConnectorInfo.class));
