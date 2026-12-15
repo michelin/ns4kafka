@@ -25,15 +25,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.michelin.ns4kafka.model.AccessControlEntry;
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Namespace.NamespaceSpec;
 import com.michelin.ns4kafka.model.Resource;
+import com.michelin.ns4kafka.model.TableflowTopic;
 import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
+import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.repository.TopicRepository;
 import com.michelin.ns4kafka.service.executor.TopicAsyncExecutor;
 import io.micronaut.context.ApplicationContext;
@@ -61,6 +65,9 @@ class TopicServiceTest {
 
     @Mock
     TopicRepository topicRepository;
+
+    @Mock
+    TableflowTopicRepository tableflowTopicRepository;
 
     @Mock
     ApplicationContext applicationContext;
@@ -886,7 +893,8 @@ class TopicServiceTest {
     }
 
     @Test
-    void shouldDeleteMultipleTopics() throws ExecutionException, InterruptedException, TimeoutException {
+    void shouldDeleteMultipleTopicsAndTheirAssociatedTableflowTopics()
+            throws ExecutionException, InterruptedException, TimeoutException {
         Topic topic1 = Topic.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("ns-topic1")
@@ -902,14 +910,37 @@ class TopicServiceTest {
                 .build();
 
         List<Topic> topics = List.of(topic1, topic2);
+        TableflowTopic tableflowTopic =
+                TableflowTopic.builder().metadata(topic2.getMetadata()).build();
 
         when(applicationContext.getBean(eq(TopicAsyncExecutor.class), any())).thenReturn(topicAsyncExecutor);
+        when(tableflowTopicRepository.findByName("cluster", "ns-topic1")).thenReturn(Optional.empty());
+        when(tableflowTopicRepository.findByName("cluster", "ns-topic2")).thenReturn(Optional.of(tableflowTopic));
 
         topicService.deleteTopics(topics);
 
         verify(topicAsyncExecutor).deleteTopics(topics);
         verify(topicRepository).delete(topic1);
         verify(topicRepository).delete(topic2);
+        verify(tableflowTopicRepository).delete(tableflowTopic);
+    }
+
+    @Test
+    void shouldKeepTopicAndTableflowTopicWhenKafkaDeletionFails()
+            throws ExecutionException, InterruptedException, TimeoutException {
+        Topic topic = Topic.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("ns-topic1")
+                        .cluster("cluster")
+                        .build())
+                .build();
+
+        when(applicationContext.getBean(eq(TopicAsyncExecutor.class), any())).thenReturn(topicAsyncExecutor);
+        doThrow(TimeoutException.class).when(topicAsyncExecutor).deleteTopics(List.of(topic));
+
+        assertThrows(TimeoutException.class, () -> topicService.delete(topic));
+
+        verifyNoInteractions(topicRepository, tableflowTopicRepository);
     }
 
     @Test
