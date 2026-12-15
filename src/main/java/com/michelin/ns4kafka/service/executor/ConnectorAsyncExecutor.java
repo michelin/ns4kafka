@@ -26,9 +26,9 @@ import com.michelin.ns4kafka.repository.ConnectorRepository;
 import com.michelin.ns4kafka.service.ConnectorService;
 import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.client.connect.KafkaConnectClient;
+import com.michelin.ns4kafka.service.client.connect.entities.ConnectorCreationSpecs;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorInfo;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorSpecs;
-import com.michelin.ns4kafka.service.client.connect.entities.CreateConnectorRequest;
 import io.micronaut.context.annotation.EachBean;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
@@ -168,7 +168,7 @@ public class ConnectorAsyncExecutor {
                 .create(
                         managedClusterProperties.getName(),
                         connector.getSpec().getConnectCluster(),
-                        CreateConnectorRequest.builder()
+                        ConnectorCreationSpecs.builder()
                                 .name(connector.getMetadata().getName())
                                 .config(connector.getSpec().getConfig())
                                 .initialState(connector.getSpec().getInitialState())

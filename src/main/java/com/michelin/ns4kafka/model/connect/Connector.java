@@ -86,7 +86,6 @@ public class Connector extends Resource {
         private Map<String, String> config;
 
         /** Initial state of the connector, only applied at creation. */
-        @JsonInclude(value = JsonInclude.Include.NON_NULL)
         private InitialState initialState;
     }
 

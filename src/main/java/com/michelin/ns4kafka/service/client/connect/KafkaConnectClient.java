@@ -23,6 +23,7 @@ import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.property.Ns4KafkaProperties;
 import com.michelin.ns4kafka.repository.ConnectClusterRepository;
 import com.michelin.ns4kafka.service.client.connect.entities.ConfigInfos;
+import com.michelin.ns4kafka.service.client.connect.entities.ConnectorCreationSpecs;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorInfo;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorOffsets;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorOffsetsResponse;
@@ -30,7 +31,6 @@ import com.michelin.ns4kafka.service.client.connect.entities.ConnectorPluginInfo
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorSpecs;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorStateInfo;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorStatus;
-import com.michelin.ns4kafka.service.client.connect.entities.CreateConnectorRequest;
 import com.michelin.ns4kafka.service.client.connect.entities.ServerInfo;
 import com.michelin.ns4kafka.util.EncryptionUtils;
 import com.michelin.ns4kafka.util.exception.ResourceValidationException;
@@ -182,7 +182,7 @@ public class KafkaConnectClient {
      *
      * @param kafkaCluster The Kafka cluster
      * @param connectCluster The Kafka Connect
-     * @param createConnectorRequest The connector creation request
+     * @param connectorCreationSpecs The connector creation specs
      * @return The creation response
      */
     @Retryable(
@@ -191,11 +191,11 @@ public class KafkaConnectClient {
             multiplier = "${ns4kafka.retry.multiplier}",
             includes = ReadTimeoutException.class)
     public Mono<ConnectorInfo> create(
-            String kafkaCluster, String connectCluster, CreateConnectorRequest createConnectorRequest) {
+            String kafkaCluster, String connectCluster, ConnectorCreationSpecs connectorCreationSpecs) {
         KafkaConnectHttpConfig config = getKafkaConnectConfig(kafkaCluster, connectCluster);
 
         HttpRequest<?> request = HttpRequest.POST(
-                        URI.create(StringUtils.prependUri(config.getUrl(), "/connectors")), createConnectorRequest)
+                        URI.create(StringUtils.prependUri(config.getUrl(), "/connectors")), connectorCreationSpecs)
                 .basicAuth(config.getUsername(), config.getPassword());
 
         return Mono.from(httpClient.retrieve(request, ConnectorInfo.class));

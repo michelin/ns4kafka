@@ -34,9 +34,9 @@ import com.michelin.ns4kafka.repository.ConnectorRepository;
 import com.michelin.ns4kafka.service.ConnectorService;
 import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.client.connect.KafkaConnectClient;
+import com.michelin.ns4kafka.service.client.connect.entities.ConnectorCreationSpecs;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorInfo;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorSpecs;
-import com.michelin.ns4kafka.service.client.connect.entities.CreateConnectorRequest;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
@@ -340,7 +340,7 @@ class ConnectorAsyncExecutorTest {
         when(managedClusterProperties.isManageConnectors()).thenReturn(true);
         when(managedClusterProperties.getName()).thenReturn("local");
         when(connectorRepository.findAllForCluster("local")).thenReturn(List.of(connector));
-        when(kafkaConnectClient.create(anyString(), anyString(), any(CreateConnectorRequest.class)))
+        when(kafkaConnectClient.create(anyString(), anyString(), any(ConnectorCreationSpecs.class)))
                 .thenReturn(Mono.just(new ConnectorInfo("connect1", Map.of(), List.of(), null)));
         when(namespaceService.findByName("namespace")).thenReturn(Optional.of(namespace));
         when(connectorService.findByName(namespace, "connect1")).thenReturn(Optional.empty());
@@ -385,7 +385,7 @@ class ConnectorAsyncExecutorTest {
         when(managedClusterProperties.isManageConnectors()).thenReturn(true);
         when(managedClusterProperties.getName()).thenReturn("local");
         when(connectorRepository.findAllForCluster("local")).thenReturn(List.of(connector));
-        when(kafkaConnectClient.create(anyString(), anyString(), any(CreateConnectorRequest.class)))
+        when(kafkaConnectClient.create(anyString(), anyString(), any(ConnectorCreationSpecs.class)))
                 .thenReturn(Mono.error(
                         new HttpClientResponseException("Conflict", HttpResponse.status(HttpStatus.CONFLICT))));
         when(kafkaConnectClient.createOrUpdate(anyString(), anyString(), anyString(), any(ConnectorSpecs.class)))

@@ -18,7 +18,6 @@
  */
 package com.michelin.ns4kafka.service.client.connect.entities;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.michelin.ns4kafka.model.connect.Connector;
 import io.micronaut.serde.annotation.Serdeable;
@@ -26,7 +25,7 @@ import java.util.Map;
 import lombok.Builder;
 
 /**
- * Create connector request.
+ * Connector creation specs.
  *
  * @param name The connector name
  * @param config The connector configuration
@@ -34,8 +33,7 @@ import lombok.Builder;
  */
 @Builder
 @Serdeable
-@JsonInclude(JsonInclude.Include.NON_NULL)
-public record CreateConnectorRequest(
+public record ConnectorCreationSpecs(
         String name,
         Map<String, String> config,
         @JsonProperty("initial_state") Connector.InitialState initialState) {}
