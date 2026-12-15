@@ -177,8 +177,7 @@ public class KafkaConnectClient {
     }
 
     /**
-     * Create a connector in a given initial state using the {@code POST /connectors} endpoint. Fails with a 409
-     * Conflict if the connector already exists.
+     * Create a connector.
      *
      * @param kafkaCluster The Kafka cluster
      * @param connectCluster The Kafka Connect
