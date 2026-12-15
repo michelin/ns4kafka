@@ -192,21 +192,23 @@ public class TopicController extends NamespacedResourceController {
     }
 
     /**
-     * Delete topics.
+     * Delete topics matching the name and any of the optional tags.
      *
      * @param namespace The namespace
      * @param name The name parameter
      * @param dryrun Is dry run mode or not?
+     * @param tags The tags parameter
      * @return An HTTP response
      */
     @Delete
     public HttpResponse<List<Topic>> bulkDelete(
             String namespace,
             @QueryValue @NotBlank(message = "The topic name parameter is required for deletion.") String name,
-            @QueryValue(defaultValue = "false") boolean dryrun)
+            @QueryValue(defaultValue = "false") boolean dryrun,
+            @QueryValue @Nullable List<String> tags)
             throws InterruptedException, ExecutionException, TimeoutException {
         Namespace ns = getNamespace(namespace);
-        List<Topic> topics = topicService.findByWildcardName(ns, name);
+        List<Topic> topics = topicService.findByWildcardNameAndTags(ns, name, tags);
 
         if (topics.isEmpty()) {
             return HttpResponse.notFound();
@@ -231,7 +233,7 @@ public class TopicController extends NamespacedResourceController {
      * @param topic The topic
      * @param dryrun Is dry run mode or not?
      * @return An HTTP response
-     * @deprecated use {@link #bulkDelete(String, String, boolean)} instead.
+     * @deprecated use {@link #bulkDelete(String, String, boolean, List)} instead.
      */
     @Delete("/{topic}")
     @Deprecated(since = "1.13.0")

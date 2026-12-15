@@ -185,14 +185,14 @@ class TopicControllerTest {
                 .metadata(Resource.Metadata.builder().name("prefix1.topic2").build())
                 .build();
 
-        when(topicService.findByWildcardName(ns, "prefix1.*")).thenReturn(List.of(topic1, topic2));
+        when(topicService.findByWildcardNameAndTags(ns, "prefix1.*", null)).thenReturn(List.of(topic1, topic2));
         when(securityService.username()).thenReturn(Optional.of("test-user"));
         when(securityService.hasRole(ResourceBasedSecurityRule.IS_ADMIN)).thenReturn(false);
-        doNothing().when(topicService).deleteTopics(List.of(topic1, topic2));
         doNothing().when(applicationEventPublisher).publishEvent(any());
 
-        HttpResponse<List<Topic>> actual = topicController.bulkDelete("test", "prefix1.*", false);
+        HttpResponse<List<Topic>> actual = topicController.bulkDelete("test", "prefix1.*", false, null);
         assertEquals(HttpStatus.OK, actual.getStatus());
+        verify(topicService).deleteTopics(List.of(topic1, topic2));
     }
 
     @Test
@@ -206,9 +206,10 @@ class TopicControllerTest {
 
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
 
-        when(topicService.findByWildcardName(ns, "topic*")).thenReturn(List.of());
+        when(topicService.findByWildcardNameAndTags(ns, "*", List.of("UNKNOWN")))
+                .thenReturn(List.of());
 
-        HttpResponse<List<Topic>> actual = topicController.bulkDelete("test", "topic*", false);
+        HttpResponse<List<Topic>> actual = topicController.bulkDelete("test", "*", false, List.of("UNKNOWN"));
 
         assertEquals(HttpStatus.NOT_FOUND, actual.getStatus());
         verify(topicService, never()).deleteTopics(any());
@@ -227,13 +228,16 @@ class TopicControllerTest {
 
         List<Topic> toDelete = List.of(Topic.builder()
                 .metadata(Resource.Metadata.builder().name("prefix.topic").build())
+                .spec(Topic.TopicSpec.builder().tags(List.of("TEST")).build())
                 .build());
 
-        when(topicService.findByWildcardName(ns, "prefix.topic")).thenReturn(toDelete);
+        when(topicService.findByWildcardNameAndTags(ns, "prefix.*", List.of("TEST")))
+                .thenReturn(toDelete);
 
-        HttpResponse<List<Topic>> actual = topicController.bulkDelete("test", "prefix.topic", true);
+        HttpResponse<List<Topic>> actual = topicController.bulkDelete("test", "prefix.*", true, List.of("TEST"));
 
         assertEquals(HttpStatus.OK, actual.getStatus());
+        assertEquals(toDelete, actual.body());
         verify(topicService, never()).deleteTopics(any());
     }
 
