@@ -588,13 +588,14 @@ class TopicIntegrationTest extends KafkaIntegrationTest {
     }
 
     @Test
-    void shouldDeleteTopics() throws InterruptedException, ExecutionException {
+    void shouldDeleteTopicsMatchingNameAndTags() throws InterruptedException, ExecutionException {
         Topic deleteTopic = Topic.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("ns1-deleteTopic")
                         .namespace("ns1")
                         .build())
                 .spec(TopicSpec.builder()
+                        .tags(List.of("TEST"))
                         .partitions(3)
                         .replicationFactor(1)
                         .configs(
@@ -621,6 +622,7 @@ class TopicIntegrationTest extends KafkaIntegrationTest {
                         .namespace("ns1")
                         .build())
                 .spec(TopicSpec.builder()
+                        .tags(List.of("TEST"))
                         .partitions(3)
                         .replicationFactor(1)
                         .configs(Map.of(
@@ -656,7 +658,7 @@ class TopicIntegrationTest extends KafkaIntegrationTest {
 
         HttpResponse<?> deleteResponse = ns4KafkaClient
                 .toBlocking()
-                .exchange(HttpRequest.create(HttpMethod.DELETE, "/api/namespaces/ns1/topics?name=ns1-*Topic")
+                .exchange(HttpRequest.create(HttpMethod.DELETE, "/api/namespaces/ns1/topics?name=ns1-*Topic&tags=TEST")
                         .bearerAuth(token));
 
         assertEquals(HttpStatus.OK, deleteResponse.getStatus());
@@ -669,7 +671,7 @@ class TopicIntegrationTest extends KafkaIntegrationTest {
                 kafkaClient.listTopics().namesToListings().get();
 
         assertFalse(topics.containsKey("ns1-deleteTopic"));
-        assertFalse(topics.containsKey("ns1-compactTopic"));
+        assertTrue(topics.containsKey("ns1-compactTopic"));
         assertTrue(topics.containsKey("ns1-test"));
     }
 
