@@ -26,15 +26,7 @@ import java.util.Map;
 import lombok.Builder;
 
 /**
- * Request body of the Kafka Connect {@code POST /connectors} endpoint.
- *
- * <p>Why this class exists: by default, connectors are deployed with {@code PUT /connectors/{name}/config}, which
- * always creates them in the RUNNING state. To deploy a new connector directly in another state (e.g. STOPPED or
- * PAUSED), the native {@code initial_state} attribute of {@code POST /connectors} must be used. This avoids starting
- * the connector (and assigning its tasks) before stopping it, and needs a single HTTP call instead of two.
- *
- * <p>Used by {@code ConnectorAsyncExecutor} only for the first deployment of a connector that defines
- * {@code spec.initialState}. Requires Kafka Connect 3.7+.
+ * Create connector request.
  *
  * @param name The connector name
  * @param config The connector configuration

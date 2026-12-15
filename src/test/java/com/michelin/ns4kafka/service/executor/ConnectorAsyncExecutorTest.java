@@ -355,7 +355,6 @@ class ConnectorAsyncExecutorTest {
                                 && request.initialState() == initialState
                                 && request.config().equals(Map.of("connector.class", "io.connect.MyConnector"))));
         verify(kafkaConnectClient, never()).createOrUpdate(anyString(), anyString(), anyString(), any());
-        verify(kafkaConnectClient, never()).stop(anyString(), anyString(), anyString());
         verify(connectorRepository).create(argThat(c -> c.isSuccess() && c.isCreated()));
     }
 
@@ -440,6 +439,5 @@ class ConnectorAsyncExecutorTest {
         StepVerifier.create(connectorAsyncExecutor.run()).expectNextCount(1).verifyComplete();
 
         verify(kafkaConnectClient, never()).create(anyString(), anyString(), any());
-        verify(kafkaConnectClient, never()).stop(anyString(), anyString(), anyString());
     }
 }

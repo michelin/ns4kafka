@@ -718,6 +718,55 @@ class ConnectorControllerTest {
     }
 
     @Test
+    void shouldConnectorBeUnchangedWhenOnlyInitialStateChangedOnCreatedConnector() {
+        Connector connector = Connector.builder()
+                .metadata(Resource.Metadata.builder().name("connect1").build())
+                .spec(Connector.ConnectorSpec.builder()
+                        .config(new HashMap<>())
+                        .initialState(Connector.InitialState.STOPPED)
+                        .build())
+                .build();
+
+        Connector existingConnector = Connector.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("connect1")
+                        .namespace("test")
+                        .cluster("local")
+                        .generation(1)
+                        .build())
+                .spec(Connector.ConnectorSpec.builder()
+                        .config(Map.of("name", "connect1"))
+                        .initialState(Connector.InitialState.RUNNING)
+                        .build())
+                .build();
+
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("test")
+                        .cluster("local")
+                        .build())
+                .build();
+
+        when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
+        when(connectorService.isNamespaceOwnerOfConnect(ns, "connect1")).thenReturn(true);
+        when(connectorService.validateLocally(ns, connector)).thenReturn(Mono.just(ValidationResult.empty()));
+        when(connectorService.validateRemotely(ns, connector)).thenReturn(Mono.just(List.of()));
+        when(connectorService.findByName(ns, "connect1")).thenReturn(Optional.of(existingConnector));
+
+        StepVerifier.create(connectorController.apply("test", connector, false))
+                .consumeNextWith(response -> {
+                    assertEquals("unchanged", response.header("X-Ns4kafka-Result"));
+                    assertTrue(response.getBody().isPresent());
+                    assertEquals(
+                            Connector.InitialState.RUNNING,
+                            response.getBody().get().getSpec().getInitialState());
+                })
+                .verifyComplete();
+
+        verify(connectorService, never()).create(ArgumentMatchers.any());
+    }
+
+    @Test
     void shouldChangeConnectorWhenExistingFailedEvenIfSpecUnchanged() {
         Connector connector = Connector.builder()
                 .metadata(Resource.Metadata.builder().name("connect1").build())
@@ -782,6 +831,9 @@ class ConnectorControllerTest {
                 .metadata(Resource.Metadata.builder()
                         .name("connect1")
                         .labels(Map.of("label", "labelValue"))
+                        .build())
+                .spec(Connector.ConnectorSpec.builder()
+                        .config(Map.of("name", "connect1"))
                         .build())
                 .build();
 

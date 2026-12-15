@@ -43,7 +43,6 @@ import reactor.core.publisher.Mono;
 @EachBean(ManagedClusterProperties.class)
 @Singleton
 public class ConnectorAsyncExecutor {
-
     private final ManagedClusterProperties managedClusterProperties;
     private final ConnectorRepository connectorRepository;
     private final KafkaConnectClient kafkaConnectClient;

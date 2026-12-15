@@ -148,6 +148,13 @@ public class ConnectorController extends NamespacedResourceController {
                 Optional<Connector> existingConnector =
                         connectorService.findByName(ns, connector.getMetadata().getName());
 
+                // The initial state is only applied at creation, so ignore its changes on created connectors
+                if (existingConnector.isPresent() && existingConnector.get().isCreated()) {
+                    connector
+                            .getSpec()
+                            .setInitialState(existingConnector.get().getSpec().getInitialState());
+                }
+
                 assignResourceMetadata(connector, ns, existingConnector.orElse(null));
                 connector.setStatus(Connector.ConnectorStatus.builder()
                         .state(Connector.TaskState.UNASSIGNED)
