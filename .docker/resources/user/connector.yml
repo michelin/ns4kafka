@@ -4,6 +4,7 @@ metadata:
   name: "abc.myDatagenConnector"
 spec:
   connectCluster: "abc.myConnectCluster"
+  initialState: "RUNNING"
   config:
     connector.class: "io.confluent.kafka.connect.datagen.DatagenConnector"
     tasks.max: 1

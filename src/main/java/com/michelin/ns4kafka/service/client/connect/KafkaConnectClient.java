@@ -23,6 +23,7 @@ import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.property.Ns4KafkaProperties;
 import com.michelin.ns4kafka.repository.ConnectClusterRepository;
 import com.michelin.ns4kafka.service.client.connect.entities.ConfigInfos;
+import com.michelin.ns4kafka.service.client.connect.entities.ConnectorCreationSpecs;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorInfo;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorOffsets;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorOffsetsResponse;
@@ -170,6 +171,30 @@ public class KafkaConnectClient {
         HttpRequest<?> request = HttpRequest.PUT(
                         URI.create(StringUtils.prependUri(config.getUrl(), CONNECTORS + encodedConnector + "/config")),
                         connectorSpecs)
+                .basicAuth(config.getUsername(), config.getPassword());
+
+        return Mono.from(httpClient.retrieve(request, ConnectorInfo.class));
+    }
+
+    /**
+     * Create a connector.
+     *
+     * @param kafkaCluster The Kafka cluster
+     * @param connectCluster The Kafka Connect
+     * @param connectorCreationSpecs The connector creation specs
+     * @return The creation response
+     */
+    @Retryable(
+            delay = "${ns4kafka.retry.delay}",
+            attempts = "${ns4kafka.retry.attempt}",
+            multiplier = "${ns4kafka.retry.multiplier}",
+            includes = ReadTimeoutException.class)
+    public Mono<ConnectorInfo> create(
+            String kafkaCluster, String connectCluster, ConnectorCreationSpecs connectorCreationSpecs) {
+        KafkaConnectHttpConfig config = getKafkaConnectConfig(kafkaCluster, connectCluster);
+
+        HttpRequest<?> request = HttpRequest.POST(
+                        URI.create(StringUtils.prependUri(config.getUrl(), "/connectors")), connectorCreationSpecs)
                 .basicAuth(config.getUsername(), config.getPassword());
 
         return Mono.from(httpClient.retrieve(request, ConnectorInfo.class));

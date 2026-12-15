@@ -26,9 +26,12 @@ import com.michelin.ns4kafka.repository.ConnectorRepository;
 import com.michelin.ns4kafka.service.ConnectorService;
 import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.client.connect.KafkaConnectClient;
+import com.michelin.ns4kafka.service.client.connect.entities.ConnectorCreationSpecs;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorInfo;
 import com.michelin.ns4kafka.service.client.connect.entities.ConnectorSpecs;
 import io.micronaut.context.annotation.EachBean;
+import io.micronaut.http.HttpStatus;
+import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import jakarta.inject.Singleton;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
@@ -93,14 +96,7 @@ public class ConnectorAsyncExecutor {
      * @param connector The connector to deploy
      */
     private Mono<ConnectorInfo> deployConnector(Connector connector) {
-        return kafkaConnectClient
-                .createOrUpdate(
-                        managedClusterProperties.getName(),
-                        connector.getSpec().getConnectCluster(),
-                        connector.getMetadata().getName(),
-                        ConnectorSpecs.builder()
-                                .config(connector.getSpec().getConfig())
-                                .build())
+        return createOrUpdateConnector(connector)
                 .doOnSuccess(_ -> {
                     Optional<Connector> existingConnector = namespaceService
                             .findByName(connector.getMetadata().getNamespace())
@@ -147,6 +143,38 @@ public class ConnectorAsyncExecutor {
                                 httpError.getMessage());
                     }
                 });
+    }
+
+    /**
+     * Create or update a connector, in its initial state if defined at creation.
+     *
+     * @param connector The connector to deploy
+     * @return The connector info
+     */
+    private Mono<ConnectorInfo> createOrUpdateConnector(Connector connector) {
+        Mono<ConnectorInfo> createOrUpdate = Mono.defer(() -> kafkaConnectClient.createOrUpdate(
+                managedClusterProperties.getName(),
+                connector.getSpec().getConnectCluster(),
+                connector.getMetadata().getName(),
+                ConnectorSpecs.builder().config(connector.getSpec().getConfig()).build()));
+
+        if (connector.getSpec().getInitialState() == null || connector.isCreated()) {
+            return createOrUpdate;
+        }
+
+        return kafkaConnectClient
+                .create(
+                        managedClusterProperties.getName(),
+                        connector.getSpec().getConnectCluster(),
+                        ConnectorCreationSpecs.builder()
+                                .name(connector.getMetadata().getName())
+                                .config(connector.getSpec().getConfig())
+                                .initialState(connector.getSpec().getInitialState())
+                                .build())
+                // The connector already exists in Kafka Connect, fall back on a regular update
+                .onErrorResume(
+                        HttpClientResponseException.class,
+                        error -> error.getStatus() == HttpStatus.CONFLICT ? createOrUpdate : Mono.error(error));
     }
 
     /**
