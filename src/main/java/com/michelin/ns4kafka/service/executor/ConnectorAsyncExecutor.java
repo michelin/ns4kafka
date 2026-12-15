@@ -146,9 +146,7 @@ public class ConnectorAsyncExecutor {
     }
 
     /**
-     * Send the connector to Kafka Connect. A new connector with an initial state is created directly in this state with
-     * a single {@code POST /connectors} call. Otherwise, the connector is created or updated through {@code PUT
-     * /connectors/{name}/config}.
+     * Create or update a connector, in its initial state if defined at creation.
      *
      * @param connector The connector to deploy
      * @return The connector info
