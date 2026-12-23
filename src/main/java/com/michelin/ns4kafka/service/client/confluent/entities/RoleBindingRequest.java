@@ -45,9 +45,18 @@ public record RoleBindingRequest(
      * @return The CRN pattern prefix
      */
     public static String clusterCrnPattern(ConfluentCloudProperties properties) {
+        return cloudClusterCrnPattern(properties) + "/kafka=" + properties.getClusterId() + "/";
+    }
+
+    /**
+     * Build the CRN pattern of a cloud cluster, to which the cluster roles are bound.
+     *
+     * @param properties The Confluent Cloud properties
+     * @return The CRN pattern
+     */
+    public static String cloudClusterCrnPattern(ConfluentCloudProperties properties) {
         return "crn://confluent.cloud/organization=" + properties.getOrganizationId() + "/environment="
-                + properties.getEnvironmentId() + "/cloud-cluster=" + properties.getClusterId() + "/kafka="
-                + properties.getClusterId() + "/";
+                + properties.getEnvironmentId() + "/cloud-cluster=" + properties.getClusterId();
     }
 
     /**
