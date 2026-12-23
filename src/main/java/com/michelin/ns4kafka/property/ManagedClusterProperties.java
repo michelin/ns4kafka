@@ -179,8 +179,16 @@ public class ManagedClusterProperties {
      * @return true if it does, false otherwise
      */
     public boolean isManageRbac() {
-        return manageAcls
-                && isConfluentCloud()
+        return manageAcls && isRbacConfigured();
+    }
+
+    /**
+     * Check if the cluster has the properties required to access Confluent role bindings.
+     *
+     * @return true if it does, false otherwise
+     */
+    public boolean isRbacConfigured() {
+        return isConfluentCloud()
                 && confluentCloud != null
                 && StringUtils.isNotEmpty(confluentCloud.getOrganizationId())
                 && StringUtils.isNotEmpty(confluentCloud.getEnvironmentId())
