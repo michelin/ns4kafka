@@ -30,6 +30,7 @@ import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource.Metadata.Phase;
 import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
+import com.michelin.ns4kafka.repository.TableflowTopicRepository;
 import com.michelin.ns4kafka.repository.TopicRepository;
 import com.michelin.ns4kafka.service.executor.TopicAsyncExecutor;
 import com.michelin.ns4kafka.util.RegexUtils;
@@ -53,6 +54,7 @@ import org.jspecify.annotations.Nullable;
 @Singleton
 public class TopicService {
     private final TopicRepository topicRepository;
+    private final TableflowTopicRepository tableflowTopicRepository;
     private final AclService aclService;
     private final ApplicationContext applicationContext;
     private final List<ManagedClusterProperties> managedClusterProperties;
@@ -62,16 +64,19 @@ public class TopicService {
      *
      * @param aclService The ACL service
      * @param topicRepository The topic repository
+     * @param tableflowTopicRepository The Tableflow topic repository
      * @param applicationContext The application context
      * @param managedClusterProperties The managed cluster properties
      */
     public TopicService(
             AclService aclService,
             TopicRepository topicRepository,
+            TableflowTopicRepository tableflowTopicRepository,
             ApplicationContext applicationContext,
             List<ManagedClusterProperties> managedClusterProperties) {
         this.aclService = aclService;
         this.topicRepository = topicRepository;
+        this.tableflowTopicRepository = tableflowTopicRepository;
         this.applicationContext = applicationContext;
         this.managedClusterProperties = managedClusterProperties;
     }
@@ -194,15 +199,11 @@ public class TopicService {
      * @param topic The topic
      */
     public void delete(Topic topic) throws InterruptedException, ExecutionException, TimeoutException {
-        TopicAsyncExecutor topicAsyncExecutor = applicationContext.getBean(
-                TopicAsyncExecutor.class, Qualifiers.byName(topic.getMetadata().getCluster()));
-        topicAsyncExecutor.deleteTopics(List.of(topic));
-
-        topicRepository.delete(topic);
+        deleteTopics(List.of(topic));
     }
 
     /**
-     * Delete multiple topics.
+     * Delete topics and their associated Tableflow topics from Ns4Kafka after successful deletion on the cluster.
      *
      * @param topics The topics list
      */
@@ -216,7 +217,14 @@ public class TopicService {
                 Qualifiers.byName(topics.getFirst().getMetadata().getCluster()));
         topicAsyncExecutor.deleteTopics(topics);
 
-        topics.forEach(topicRepository::delete);
+        topics.forEach(topic -> {
+            tableflowTopicRepository
+                    .findByName(
+                            topic.getMetadata().getCluster(),
+                            topic.getMetadata().getName())
+                    .ifPresent(tableflowTopicRepository::delete);
+            topicRepository.delete(topic);
+        });
     }
 
     /**
