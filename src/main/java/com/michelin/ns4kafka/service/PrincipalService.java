@@ -176,7 +176,8 @@ public class PrincipalService {
             return List.of();
         }
 
-        // Cluster roles such as CloudClusterAdmin are bound to the cluster itself, not to its Kafka resources
+        // Roles such as CloudClusterAdmin are bound to the cluster itself, so the Kafka resources pattern does not
+        // match them
         String clusterPattern = RoleBindingRequest.cloudClusterCrnPattern(cluster.getConfluentCloud());
         String resourcesPattern = RoleBindingRequest.clusterCrnPattern(cluster.getConfluentCloud()) + "*";
 
