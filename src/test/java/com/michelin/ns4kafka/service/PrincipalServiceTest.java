@@ -81,11 +81,34 @@ class PrincipalServiceTest {
 
     @Test
     void shouldReportOnlyUnmanagedPrincipalsOfSelfManagedCluster() throws Exception {
-        mockAcls(KafkaFuture.completedFuture(List.of(acl("User:managed"), acl("User:*"), acl("User:sa-unknown"))));
-        when(namespaceRepository.findAllForCluster("local")).thenReturn(List.of(namespace("managed", null)));
+        when(adminClient.describeAcls(any())).thenReturn(describeAclsResult);
+        when(describeAclsResult.values())
+                .thenReturn(KafkaFuture.completedFuture(List.of(
+                        new AclBinding(
+                                new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
+                                new AccessControlEntry(
+                                        "User:managed", "*", AclOperation.READ, AclPermissionType.ALLOW)),
+                        new AclBinding(
+                                new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
+                                new AccessControlEntry("User:*", "*", AclOperation.READ, AclPermissionType.ALLOW)),
+                        new AclBinding(
+                                new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
+                                new AccessControlEntry(
+                                        "User:sa-unknown", "*", AclOperation.READ, AclPermissionType.ALLOW)))));
+        when(namespaceRepository.findAllForCluster("local"))
+                .thenReturn(List.of(Namespace.builder()
+                        .metadata(Resource.Metadata.builder().name("managed").build())
+                        .spec(Namespace.NamespaceSpec.builder()
+                                .kafkaUser("managed")
+                                .build())
+                        .build()));
 
-        List<UnmanagedPrincipal> unmanagedPrincipals =
-                service(cluster("local", KafkaProvider.SELF_MANAGED)).listUnmanagedPrincipals(Optional.empty());
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local", KafkaProvider.SELF_MANAGED);
+        cluster.setAdminClient(adminClient);
+        PrincipalService principalService =
+                new PrincipalService(List.of(cluster), namespaceRepository, confluentCloudClient);
+
+        List<UnmanagedPrincipal> unmanagedPrincipals = principalService.listUnmanagedPrincipals(Optional.empty());
 
         assertEquals(
                 List.of(UnmanagedPrincipal.builder()
@@ -107,11 +130,47 @@ class PrincipalServiceTest {
 
     @Test
     void shouldMergeAclsAndRoleBindingsOfConfluentCloudCluster() throws Exception {
-        ManagedClusterProperties cluster = confluentCloudCluster();
-        mockAcls(KafkaFuture.completedFuture(List.of(acl("User:sa-1"), acl("User:sa-rbac"))));
+        ConfluentCloudProperties confluentCloud = new ConfluentCloudProperties();
+        confluentCloud.setOrganizationId("org");
+        confluentCloud.setEnvironmentId("env-1");
+        confluentCloud.setClusterId("lkc-1");
+        confluentCloud.setBasicAuthUsername("key");
+        confluentCloud.setBasicAuthPassword("secret");
+
+        ManagedClusterProperties cluster = new ManagedClusterProperties("cloud", KafkaProvider.CONFLUENT_CLOUD);
+        cluster.setAdminClient(adminClient);
+        cluster.setConfluentCloud(confluentCloud);
+
+        when(adminClient.describeAcls(any())).thenReturn(describeAclsResult);
+        when(describeAclsResult.values())
+                .thenReturn(KafkaFuture.completedFuture(List.of(
+                        new AclBinding(
+                                new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
+                                new AccessControlEntry("User:sa-1", "*", AclOperation.READ, AclPermissionType.ALLOW)),
+                        new AclBinding(
+                                new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
+                                new AccessControlEntry(
+                                        "User:sa-rbac", "*", AclOperation.READ, AclPermissionType.ALLOW)))));
         when(namespaceRepository.findAllForCluster("cloud"))
-                .thenReturn(
-                        List.of(namespace("sa-rbac", PermissionMode.RBAC), namespace("pool-acl", PermissionMode.ACL)));
+                .thenReturn(List.of(
+                        Namespace.builder()
+                                .metadata(Resource.Metadata.builder()
+                                        .name("sa-rbac")
+                                        .build())
+                                .spec(Namespace.NamespaceSpec.builder()
+                                        .kafkaUser("sa-rbac")
+                                        .permissionMode(PermissionMode.RBAC)
+                                        .build())
+                                .build(),
+                        Namespace.builder()
+                                .metadata(Resource.Metadata.builder()
+                                        .name("pool-acl")
+                                        .build())
+                                .spec(Namespace.NamespaceSpec.builder()
+                                        .kafkaUser("pool-acl")
+                                        .permissionMode(PermissionMode.ACL)
+                                        .build())
+                                .build()));
         when(confluentCloudClient.listRoleBindings("cloud", CLUSTER_CRN))
                 .thenReturn(Flux.just(new RoleBindingResponse("1", "User:u-1", "CloudClusterAdmin", CLUSTER_CRN)));
         when(confluentCloudClient.listRoleBindings("cloud", CLUSTER_CRN + "/kafka=lkc-1/*"))
@@ -120,8 +179,11 @@ class PrincipalServiceTest {
                         new RoleBindingResponse("3", "User:pool-1", "ResourceOwner", TOPIC_CRN),
                         new RoleBindingResponse("4", "User:pool-acl", "DeveloperRead", TOPIC_CRN)));
 
+        PrincipalService principalService =
+                new PrincipalService(List.of(cluster), namespaceRepository, confluentCloudClient);
+
         UnmanagedPrincipal unmanagedPrincipal =
-                service(cluster).listUnmanagedPrincipals(Optional.of("cloud")).getFirst();
+                principalService.listUnmanagedPrincipals(Optional.of("cloud")).getFirst();
 
         assertEquals(
                 List.of(
@@ -148,10 +210,25 @@ class PrincipalServiceTest {
 
     @Test
     void shouldFailWhenRoleBindingsCannotBeListed() {
-        mockAcls(KafkaFuture.completedFuture(List.of(acl("User:sa-1"))));
+        when(adminClient.describeAcls(any())).thenReturn(describeAclsResult);
+        when(describeAclsResult.values())
+                .thenReturn(KafkaFuture.completedFuture(List.of(new AclBinding(
+                        new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
+                        new AccessControlEntry("User:sa-1", "*", AclOperation.READ, AclPermissionType.ALLOW)))));
         when(confluentCloudClient.listRoleBindings(any(), any()))
                 .thenReturn(Flux.error(new HttpClientException("Unauthorized")));
-        PrincipalService principalService = service(confluentCloudCluster());
+        ConfluentCloudProperties confluentCloud = new ConfluentCloudProperties();
+        confluentCloud.setOrganizationId("org");
+        confluentCloud.setEnvironmentId("env-1");
+        confluentCloud.setClusterId("lkc-1");
+        confluentCloud.setBasicAuthUsername("key");
+        confluentCloud.setBasicAuthPassword("secret");
+
+        ManagedClusterProperties cluster = new ManagedClusterProperties("cloud", KafkaProvider.CONFLUENT_CLOUD);
+        cluster.setAdminClient(adminClient);
+        cluster.setConfluentCloud(confluentCloud);
+        PrincipalService principalService =
+                new PrincipalService(List.of(cluster), namespaceRepository, confluentCloudClient);
         Optional<String> allClusters = Optional.empty();
 
         HttpClientException exception =
@@ -162,8 +239,14 @@ class PrincipalServiceTest {
 
     @Test
     void shouldFailWhenAclsCannotBeListed() {
-        mockAcls(failedFuture(new TimeoutException("Broker unreachable")));
-        PrincipalService principalService = service(cluster("local", KafkaProvider.SELF_MANAGED));
+        KafkaFutureImpl<Collection<AclBinding>> failedAcls = new KafkaFutureImpl<>();
+        failedAcls.completeExceptionally(new TimeoutException("Broker unreachable"));
+        when(adminClient.describeAcls(any())).thenReturn(describeAclsResult);
+        when(describeAclsResult.values()).thenReturn(failedAcls);
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local", KafkaProvider.SELF_MANAGED);
+        cluster.setAdminClient(adminClient);
+        PrincipalService principalService =
+                new PrincipalService(List.of(cluster), namespaceRepository, confluentCloudClient);
         Optional<String> allClusters = Optional.empty();
 
         ExecutionException exception =
@@ -174,7 +257,10 @@ class PrincipalServiceTest {
 
     @Test
     void shouldFailWhenClusterDoesNotExist() {
-        PrincipalService principalService = service(cluster("local", KafkaProvider.SELF_MANAGED));
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local", KafkaProvider.SELF_MANAGED);
+        cluster.setAdminClient(adminClient);
+        PrincipalService principalService =
+                new PrincipalService(List.of(cluster), namespaceRepository, confluentCloudClient);
         Optional<String> unknownCluster = Optional.of("unknown");
 
         ResourceValidationException exception = assertThrows(
@@ -183,55 +269,5 @@ class PrincipalServiceTest {
         assertEquals(
                 List.of("Invalid value \"unknown\" for field \"cluster\": cluster does not exist."),
                 exception.getValidationErrors());
-    }
-
-    private PrincipalService service(ManagedClusterProperties cluster) {
-        return new PrincipalService(List.of(cluster), namespaceRepository, confluentCloudClient);
-    }
-
-    private ManagedClusterProperties cluster(String name, KafkaProvider provider) {
-        ManagedClusterProperties cluster = new ManagedClusterProperties(name, provider);
-        cluster.setAdminClient(adminClient);
-        return cluster;
-    }
-
-    private ManagedClusterProperties confluentCloudCluster() {
-        ConfluentCloudProperties confluentCloud = new ConfluentCloudProperties();
-        confluentCloud.setOrganizationId("org");
-        confluentCloud.setEnvironmentId("env-1");
-        confluentCloud.setClusterId("lkc-1");
-        confluentCloud.setBasicAuthUsername("key");
-        confluentCloud.setBasicAuthPassword("secret");
-
-        ManagedClusterProperties cluster = cluster("cloud", KafkaProvider.CONFLUENT_CLOUD);
-        cluster.setConfluentCloud(confluentCloud);
-        return cluster;
-    }
-
-    private void mockAcls(KafkaFuture<Collection<AclBinding>> acls) {
-        when(adminClient.describeAcls(any())).thenReturn(describeAclsResult);
-        when(describeAclsResult.values()).thenReturn(acls);
-    }
-
-    private static KafkaFuture<Collection<AclBinding>> failedFuture(Exception exception) {
-        KafkaFutureImpl<Collection<AclBinding>> future = new KafkaFutureImpl<>();
-        future.completeExceptionally(exception);
-        return future;
-    }
-
-    private static AclBinding acl(String principal) {
-        return new AclBinding(
-                new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
-                new AccessControlEntry(principal, "*", AclOperation.READ, AclPermissionType.ALLOW));
-    }
-
-    private static Namespace namespace(String kafkaUser, PermissionMode permissionMode) {
-        return Namespace.builder()
-                .metadata(Resource.Metadata.builder().name(kafkaUser).build())
-                .spec(Namespace.NamespaceSpec.builder()
-                        .kafkaUser(kafkaUser)
-                        .permissionMode(permissionMode)
-                        .build())
-                .build();
     }
 }

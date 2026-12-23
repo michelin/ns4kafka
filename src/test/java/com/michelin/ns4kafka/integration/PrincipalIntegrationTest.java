@@ -32,7 +32,11 @@ import com.michelin.ns4kafka.model.RoleBinding.RoleBindingSpec;
 import com.michelin.ns4kafka.model.RoleBinding.Subject;
 import com.michelin.ns4kafka.model.RoleBinding.SubjectType;
 import com.michelin.ns4kafka.model.RoleBinding.Verb;
+import com.michelin.ns4kafka.model.UnmanagedPrincipal;
+import com.michelin.ns4kafka.model.UnmanagedPrincipal.Principal;
+import com.michelin.ns4kafka.model.UnmanagedPrincipal.UnmanagedAcl;
 import com.michelin.ns4kafka.validation.TopicValidator;
+import io.micronaut.core.type.Argument;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.BlockingHttpClient;
@@ -60,13 +64,16 @@ class PrincipalIntegrationTest extends KafkaIntegrationTest {
     @Client("/")
     HttpClient ns4KafkaClient;
 
-    private BlockingHttpClient client;
     private String token;
 
     @BeforeAll
     void init() throws ExecutionException, InterruptedException {
-        client = ns4KafkaClient.toBlocking();
-        token = login("admin");
+        token = ns4KafkaClient
+                .toBlocking()
+                .retrieve(
+                        HttpRequest.POST("/login", new UsernamePasswordCredentials("admin", "admin")),
+                        BearerAccessRefreshToken.class)
+                .getAccessToken();
 
         Namespace namespace = Namespace.builder()
                 .metadata(Resource.Metadata.builder()
@@ -79,27 +86,48 @@ class PrincipalIntegrationTest extends KafkaIntegrationTest {
                         .topicValidator(TopicValidator.makeDefaultOneBroker())
                         .build())
                 .build();
-        client.exchange(HttpRequest.POST("/api/namespaces", namespace).bearerAuth(token));
+        ns4KafkaClient
+                .toBlocking()
+                .exchange(HttpRequest.POST("/api/namespaces", namespace).bearerAuth(token));
 
-        // Created directly on the broker, without going through Ns4Kafka
         getAdminClient()
-                .createAcls(List.of(acl("User:user1"), acl("User:unmanaged")))
+                .createAcls(List.of(
+                        new AclBinding(
+                                new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
+                                new AccessControlEntry("User:user1", "*", AclOperation.READ, AclPermissionType.ALLOW)),
+                        new AclBinding(
+                                new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
+                                new AccessControlEntry(
+                                        "User:unmanaged", "*", AclOperation.READ, AclPermissionType.ALLOW))))
                 .all()
                 .get();
     }
 
     @Test
     void shouldListUnmanagedPrincipals() {
-        String response = client.retrieve(HttpRequest.GET("/api/principals/unmanaged?cluster=test-cluster")
-                .bearerAuth(token));
+        List<UnmanagedPrincipal> unmanagedPrincipals = ns4KafkaClient
+                .toBlocking()
+                .retrieve(
+                        HttpRequest.GET("/api/principals/unmanaged?cluster=test-cluster")
+                                .bearerAuth(token),
+                        Argument.listOf(UnmanagedPrincipal.class));
 
         assertEquals(
-                "[{\"cluster\":\"test-cluster\",\"principals\":["
-                        + "{\"name\":\"User:unmanaged\","
-                        + "\"acls\":[{\"resourceType\":\"TOPIC\",\"resource\":\"abc\",\"resourcePatternType\":\"LITERAL\","
-                        + "\"operation\":\"READ\",\"permissionType\":\"ALLOW\",\"host\":\"*\"}],"
-                        + "\"roleBindings\":[]}]}]",
-                response);
+                List.of(UnmanagedPrincipal.builder()
+                        .cluster("test-cluster")
+                        .principals(List.of(Principal.builder()
+                                .name("User:unmanaged")
+                                .acls(List.of(new UnmanagedAcl(
+                                        ResourceType.TOPIC,
+                                        "abc",
+                                        PatternType.LITERAL,
+                                        AclOperation.READ,
+                                        AclPermissionType.ALLOW,
+                                        "*")))
+                                .roleBindings(List.of())
+                                .build()))
+                        .build()),
+                unmanagedPrincipals);
     }
 
     @Test
@@ -107,8 +135,9 @@ class PrincipalIntegrationTest extends KafkaIntegrationTest {
         HttpRequest<?> request =
                 HttpRequest.GET("/api/principals/unmanaged?cluster=unknown").bearerAuth(token);
 
+        BlockingHttpClient blockingClient = ns4KafkaClient.toBlocking();
         HttpClientResponseException exception =
-                assertThrows(HttpClientResponseException.class, () -> client.exchange(request));
+                assertThrows(HttpClientResponseException.class, () -> blockingClient.exchange(request));
 
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, exception.getStatus());
     }
@@ -131,27 +160,23 @@ class PrincipalIntegrationTest extends KafkaIntegrationTest {
                                 .build())
                         .build())
                 .build();
-        client.exchange(HttpRequest.POST("/api/namespaces/ns1/role-bindings", roleBinding)
-                .bearerAuth(token));
+        ns4KafkaClient
+                .toBlocking()
+                .exchange(HttpRequest.POST("/api/namespaces/ns1/role-bindings", roleBinding)
+                        .bearerAuth(token));
 
-        HttpRequest<?> request = HttpRequest.GET("/api/principals/unmanaged").bearerAuth(login("user"));
-
-        HttpClientResponseException exception =
-                assertThrows(HttpClientResponseException.class, () -> client.exchange(request));
-
-        assertEquals(HttpStatus.FORBIDDEN, exception.getStatus());
-    }
-
-    private String login(String username) {
-        return client.retrieve(
-                        HttpRequest.POST("/login", new UsernamePasswordCredentials(username, "admin")),
+        String userToken = ns4KafkaClient
+                .toBlocking()
+                .retrieve(
+                        HttpRequest.POST("/login", new UsernamePasswordCredentials("user", "admin")),
                         BearerAccessRefreshToken.class)
                 .getAccessToken();
-    }
+        HttpRequest<?> request = HttpRequest.GET("/api/principals/unmanaged").bearerAuth(userToken);
 
-    private static AclBinding acl(String principal) {
-        return new AclBinding(
-                new ResourcePattern(ResourceType.TOPIC, "abc", PatternType.LITERAL),
-                new AccessControlEntry(principal, "*", AclOperation.READ, AclPermissionType.ALLOW));
+        BlockingHttpClient blockingClient = ns4KafkaClient.toBlocking();
+        HttpClientResponseException exception =
+                assertThrows(HttpClientResponseException.class, () -> blockingClient.exchange(request));
+
+        assertEquals(HttpStatus.FORBIDDEN, exception.getStatus());
     }
 }
