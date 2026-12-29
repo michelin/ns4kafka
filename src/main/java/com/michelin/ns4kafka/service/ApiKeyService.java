@@ -79,32 +79,29 @@ public class ApiKeyService {
      * @return The API key
      */
     private ApiKey buildApiKey(Namespace namespace, ApiKeyResponse response) {
-        ApiKeyResponse.Metadata metadata = response.metadata();
-        ApiKeyResponse.Owner owner = response.spec().owner();
-        ApiKeyResponse.Resource resource = response.spec().resource();
-
         return ApiKey.builder()
                 .metadata(Resource.Metadata.builder()
                         .name(response.id())
                         .namespace(namespace.getMetadata().getName())
                         .cluster(namespace.getMetadata().getCluster())
                         .creationTimestamp(
-                                metadata != null && metadata.createdAt() != null
-                                        ? Date.from(metadata.createdAt())
+                                response.metadata() != null
+                                                && response.metadata().createdAt() != null
+                                        ? Date.from(response.metadata().createdAt())
                                         : null)
                         .build())
                 .spec(ApiKey.ApiKeySpec.builder()
                         .displayName(response.spec().displayName())
                         .description(response.spec().description())
                         .owner(ApiKey.Reference.builder()
-                                .id(owner.id())
-                                .kind(owner.kind())
+                                .id(response.spec().owner().id())
+                                .kind(response.spec().owner().kind())
                                 .build())
                         .resource(
-                                resource != null
+                                response.spec().resource() != null
                                         ? ApiKey.Reference.builder()
-                                                .id(resource.id())
-                                                .kind(resource.kind())
+                                                .id(response.spec().resource().id())
+                                                .kind(response.spec().resource().kind())
                                                 .build()
                                         : null)
                         .build())

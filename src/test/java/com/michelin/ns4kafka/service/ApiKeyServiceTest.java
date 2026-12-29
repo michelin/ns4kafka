@@ -68,7 +68,12 @@ class ApiKeyServiceTest {
                         .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster"))
                         .build())
                 .build();
-        ApiKeyResponse keyWithoutResource = buildResponse("ABC2");
+        ApiKeyResponse keyWithoutResource = ApiKeyResponse.builder()
+                .id("ABC2")
+                .spec(ApiKeyResponse.Spec.builder()
+                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                        .build())
+                .build();
 
         when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(kafkaKey, keyWithoutResource));
 
@@ -107,8 +112,26 @@ class ApiKeyServiceTest {
                 .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
                 .build();
 
-        when(confluentCloudClient.listApiKeys("local", "sa-123"))
-                .thenReturn(Flux.just(buildResponse("ABC1"), buildResponse("ABC2"), buildResponse("XYZ1")));
+        ApiKeyResponse key1 = ApiKeyResponse.builder()
+                .id("ABC1")
+                .spec(ApiKeyResponse.Spec.builder()
+                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                        .build())
+                .build();
+        ApiKeyResponse key2 = ApiKeyResponse.builder()
+                .id("ABC2")
+                .spec(ApiKeyResponse.Spec.builder()
+                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                        .build())
+                .build();
+        ApiKeyResponse key3 = ApiKeyResponse.builder()
+                .id("XYZ1")
+                .spec(ApiKeyResponse.Spec.builder()
+                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                        .build())
+                .build();
+
+        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(key1, key2, key3));
 
         StepVerifier.create(apiKeyService
                         .findByWildcardName(namespace, "*")
@@ -129,14 +152,5 @@ class ApiKeyServiceTest {
                         .findByWildcardName(namespace, "unknown*")
                         .map(apiKey -> apiKey.getMetadata().getName()))
                 .verifyComplete();
-    }
-
-    private static ApiKeyResponse buildResponse(String id) {
-        return ApiKeyResponse.builder()
-                .id(id)
-                .spec(ApiKeyResponse.Spec.builder()
-                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
-                        .build())
-                .build();
     }
 }
