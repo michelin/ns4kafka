@@ -21,12 +21,14 @@ package com.michelin.ns4kafka.service;
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
+import com.michelin.ns4kafka.util.RegexUtils;
 import jakarta.inject.Singleton;
 import java.util.List;
+import reactor.core.publisher.Flux;
 
 /** Service to list Confluent API keys for a namespace. */
 @Singleton
-public class ConfluentApiKeyService {
+public class ApiKeyService {
     private final ConfluentCloudClient confluentCloudClient;
 
     /**
@@ -34,7 +36,7 @@ public class ConfluentApiKeyService {
      *
      * @param confluentCloudClient The Confluent Cloud client
      */
-    public ConfluentApiKeyService(ConfluentCloudClient confluentCloudClient) {
+    public ApiKeyService(ConfluentCloudClient confluentCloudClient) {
         this.confluentCloudClient = confluentCloudClient;
     }
 
@@ -42,23 +44,23 @@ public class ConfluentApiKeyService {
      * List all Confluent API keys owned by the namespace Kafka user.
      *
      * @param namespace The namespace
-     * @return The list of API keys
+     * @return The API keys
      */
-    public List<ApiKeyResponse> findAllForNamespace(Namespace namespace) {
-        String kafkaUser = namespace.getSpec().getKafkaUser();
-
-        return confluentCloudClient
-                .listApiKeys(namespace.getMetadata().getCluster(), kafkaUser)
-                .filter(apiKey -> matchesNamespaceUser(apiKey, kafkaUser))
-                .collectList()
-                .blockOptional()
-                .orElse(List.of());
+    public Flux<ApiKeyResponse> findAllForNamespace(Namespace namespace) {
+        return confluentCloudClient.listApiKeys(
+                namespace.getMetadata().getCluster(), namespace.getSpec().getKafkaUser());
     }
 
-    private boolean matchesNamespaceUser(ApiKeyResponse apiKey, String kafkaUser) {
-        return apiKey.spec() != null
-                && apiKey.spec().owner() != null
-                && apiKey.spec().owner().id() != null
-                && apiKey.spec().owner().id().equals(kafkaUser);
+    /**
+     * List all Confluent API keys owned by the namespace Kafka user, filtered by name parameter.
+     *
+     * @param namespace The namespace
+     * @param name The name filter, matched against the API key id
+     * @return The API keys
+     */
+    public Flux<ApiKeyResponse> findByWildcardName(Namespace namespace, String name) {
+        List<String> nameFilterPatterns = RegexUtils.convertWildcardStringsToRegex(List.of(name));
+        return findAllForNamespace(namespace)
+                .filter(apiKey -> RegexUtils.isResourceCoveredByRegex(apiKey.id(), nameFilterPatterns));
     }
 }

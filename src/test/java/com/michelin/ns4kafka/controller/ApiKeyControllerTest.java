@@ -18,13 +18,12 @@
  */
 package com.michelin.ns4kafka.controller;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.when;
 
 import com.michelin.ns4kafka.model.AuditLog;
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource;
-import com.michelin.ns4kafka.service.ConfluentApiKeyService;
+import com.michelin.ns4kafka.service.ApiKeyService;
 import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
 import io.micronaut.context.event.ApplicationEventPublisher;
@@ -36,14 +35,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
 
 @ExtendWith(MockitoExtension.class)
-class ConfluentApiKeyControllerTest {
+class ApiKeyControllerTest {
     @Mock
     NamespaceService namespaceService;
 
     @Mock
-    ConfluentApiKeyService confluentApiKeyService;
+    ApiKeyService apiKeyService;
 
     @Mock
     ApplicationEventPublisher<AuditLog> applicationEventPublisher;
@@ -52,10 +53,10 @@ class ConfluentApiKeyControllerTest {
     SecurityService securityService;
 
     @InjectMocks
-    ConfluentApiKeyController confluentApiKeyController;
+    ApiKeyController apiKeyController;
 
     @Test
-    void shouldListConfluentApiKeysForNamespace() {
+    void shouldListApiKeysForNamespace() {
         Namespace ns = Namespace.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("team-a")
@@ -76,11 +77,10 @@ class ConfluentApiKeyControllerTest {
                 .build();
 
         when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
-        when(confluentApiKeyService.findAllForNamespace(ns)).thenReturn(List.of(apiKey));
+        when(apiKeyService.findByWildcardName(ns, "*")).thenReturn(Flux.just(apiKey));
 
-        List<ApiKeyResponse> actual = confluentApiKeyController.list("team-a");
-
-        assertEquals(1, actual.size());
-        assertEquals("key-1", actual.getFirst().id());
+        StepVerifier.create(apiKeyController.list("team-a", "*"))
+                .expectNext(List.of(apiKey))
+                .verifyComplete();
     }
 }

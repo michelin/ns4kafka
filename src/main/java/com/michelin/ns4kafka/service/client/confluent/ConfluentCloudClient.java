@@ -57,7 +57,9 @@ public class ConfluentCloudClient {
     private static final String CONFLUENT_CLOUD_API_URL = "https://api.confluent.cloud";
     private static final String TABLEFLOW_TOPICS_PATH = "tableflow/v1/tableflow-topics";
     private static final String PAGE_TOKEN_PARAM = "page_token=";
+    private static final String KAFKA_CLUSTER_ID_PREFIX = "lkc";
     private static final int PAGE_SIZE = 1000;
+    private static final int API_KEYS_PAGE_SIZE = 100;
     private static final int TABLEFLOW_PAGE_SIZE = 100;
 
     private final HttpClient httpClient;
@@ -213,20 +215,22 @@ public class ConfluentCloudClient {
     public Flux<RoleBindingResponse> listRoleBindings(String kafkaCluster, String crnPattern) {
         ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
 
-        return listRoleBindingsPage(config, crnPattern, null)
+        return listRoleBindings(config, crnPattern, null)
                 .expand(response -> {
                     String pageToken = response.metadata() != null
                             ? extractPageToken(response.metadata().next())
                             : null;
-                    return pageToken != null ? listRoleBindingsPage(config, crnPattern, pageToken) : Mono.empty();
+                    return pageToken != null ? listRoleBindings(config, crnPattern, pageToken) : Mono.empty();
                 })
                 .flatMapIterable(response -> response.data() != null ? response.data() : List.of());
     }
 
     /**
-     * List all API keys for a managed cluster, following pagination.
+     * List all the API keys of an owner, following the pagination. Kafka API keys of other clusters are excluded. API
+     * keys that are not bound to a Kafka cluster, such as Tableflow API keys, are included.
      *
      * @param kafkaCluster The Kafka cluster
+     * @param ownerId The owner id
      * @return The API keys list
      */
     @Retryable(
@@ -234,50 +238,22 @@ public class ConfluentCloudClient {
             attempts = "${ns4kafka.retry.attempt}",
             multiplier = "${ns4kafka.retry.multiplier}",
             includes = ReadTimeoutException.class)
-    public Flux<ApiKeyResponse> listApiKeys(String kafkaCluster) {
-        return listApiKeys(kafkaCluster, null);
-    }
-
-    /**
-     * List all API keys for a managed cluster, following pagination.
-     *
-     * @param kafkaCluster The Kafka cluster
-     * @param ownerId Optional owner id filter (service account id)
-     * @return The API keys list
-     */
-    @Retryable(
-            delay = "${ns4kafka.retry.delay}",
-            attempts = "${ns4kafka.retry.attempt}",
-            multiplier = "${ns4kafka.retry.multiplier}",
-            includes = ReadTimeoutException.class)
-    public Flux<ApiKeyResponse> listApiKeys(String kafkaCluster, @Nullable String ownerId) {
+    public Flux<ApiKeyResponse> listApiKeys(String kafkaCluster, String ownerId) {
         ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
 
-        return listApiKeysPageInternal(config, null, ownerId)
+        return listApiKeys(config, ownerId, null)
                 .expand(response -> {
                     String pageToken = response.metadata() != null
                             ? extractPageToken(response.metadata().next())
                             : null;
-                    return pageToken != null ? listApiKeysPageInternal(config, pageToken, ownerId) : Mono.empty();
+                    return pageToken != null ? listApiKeys(config, ownerId, pageToken) : Mono.empty();
                 })
-                .flatMapIterable(response -> response.data() != null ? response.data() : List.of());
-    }
-
-    /**
-     * List one page of API keys for a managed cluster.
-     *
-     * @param kafkaCluster The Kafka cluster
-     * @param pageToken The page token from previous response, or null for first page
-     * @return The API keys page
-     */
-    @Retryable(
-            delay = "${ns4kafka.retry.delay}",
-            attempts = "${ns4kafka.retry.attempt}",
-            multiplier = "${ns4kafka.retry.multiplier}",
-            includes = ReadTimeoutException.class)
-    public Mono<ApiKeyListResponse> listApiKeysPage(String kafkaCluster, @Nullable String pageToken) {
-        ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
-        return listApiKeysPageInternal(config, pageToken, null);
+                .flatMapIterable(response -> response.data() != null ? response.data() : List.of())
+                .filter(apiKey -> apiKey.spec() == null
+                        || apiKey.spec().resource() == null
+                        || apiKey.spec().resource().id() == null
+                        || !apiKey.spec().resource().id().contains(KAFKA_CLUSTER_ID_PREFIX)
+                        || apiKey.spec().resource().id().equals(config.getClusterId()));
     }
 
     /**
@@ -353,7 +329,7 @@ public class ConfluentCloudClient {
      * @param pageToken The page token, or null for the first page
      * @return The role bindings page
      */
-    private Mono<RoleBindingListResponse> listRoleBindingsPage(
+    private Mono<RoleBindingListResponse> listRoleBindings(
             ManagedClusterProperties.ConfluentCloudProperties config, String crnPattern, @Nullable String pageToken) {
         HttpRequest<?> request = HttpRequest.GET(URI.create(StringUtils.prependUri(
                         CONFLUENT_CLOUD_API_URL,
@@ -365,24 +341,21 @@ public class ConfluentCloudClient {
     }
 
     /**
-     * List one page of API keys.
+     * List one page of API keys of an owner.
      *
      * @param config The Confluent Cloud properties
+     * @param ownerId The owner id
      * @param pageToken The page token, or null for the first page
      * @return The API keys page
      */
-    private Mono<ApiKeyListResponse> listApiKeysPageInternal(
-            ManagedClusterProperties.ConfluentCloudProperties config,
-            @Nullable String pageToken,
-            @Nullable String ownerId) {
-        String query = pageToken != null
-                ? "?page_token=" + pageToken
-                : ownerId != null && !ownerId.isBlank()
-                        ? "?spec.owner=" + URLEncoder.encode(ownerId, StandardCharsets.UTF_8)
-                        : "";
-
-        HttpRequest<?> request = HttpRequest.GET(
-                        URI.create(StringUtils.prependUri(CONFLUENT_CLOUD_API_URL, "/iam/v2/api-keys" + query)))
+    private Mono<ApiKeyListResponse> listApiKeys(
+            ManagedClusterProperties.ConfluentCloudProperties config, String ownerId, @Nullable String pageToken) {
+        HttpRequest<?> request = HttpRequest.GET(URI.create(StringUtils.prependUri(
+                        CONFLUENT_CLOUD_API_URL,
+                        "/iam/v2/api-keys?spec.owner=" + URLEncoder.encode(ownerId, StandardCharsets.UTF_8)
+                                + (pageToken != null
+                                        ? "&page_token=" + pageToken
+                                        : "&page_size=" + API_KEYS_PAGE_SIZE))))
                 .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
         return Mono.from(httpClient.retrieve(request, ApiKeyListResponse.class));

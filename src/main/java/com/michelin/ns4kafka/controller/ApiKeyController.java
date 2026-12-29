@@ -20,52 +20,53 @@ package com.michelin.ns4kafka.controller;
 
 import com.michelin.ns4kafka.controller.generic.NamespacedResourceController;
 import com.michelin.ns4kafka.model.AuditLog;
-import com.michelin.ns4kafka.model.Namespace;
-import com.michelin.ns4kafka.service.ConfluentApiKeyService;
+import com.michelin.ns4kafka.service.ApiKeyService;
 import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
 import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Get;
+import io.micronaut.http.annotation.QueryValue;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.utils.SecurityService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
+import reactor.core.publisher.Mono;
 
 /** Controller to manage Confluent API keys. */
 @Tag(name = "Confluent API Keys", description = "Manage the Confluent API keys.")
 @Controller(value = "/api/namespaces/{namespace}/api-keys")
 @ExecuteOn(TaskExecutors.IO)
-public class ConfluentApiKeyController extends NamespacedResourceController {
-    private final ConfluentApiKeyService confluentApiKeyService;
+public class ApiKeyController extends NamespacedResourceController {
+    private final ApiKeyService apiKeyService;
 
     /**
      * Constructor.
      *
-     * @param confluentApiKeyService The Confluent API key service
+     * @param apiKeyService The Confluent API key service
      * @param namespaceService The namespace service
      * @param securityService The security service
      * @param applicationEventPublisher The application event publisher
      */
-    protected ConfluentApiKeyController(
-            ConfluentApiKeyService confluentApiKeyService,
+    protected ApiKeyController(
+            ApiKeyService apiKeyService,
             NamespaceService namespaceService,
             SecurityService securityService,
             ApplicationEventPublisher<AuditLog> applicationEventPublisher) {
         super(namespaceService, securityService, applicationEventPublisher);
-        this.confluentApiKeyService = confluentApiKeyService;
+        this.apiKeyService = apiKeyService;
     }
 
     /**
-     * List Confluent API keys for the namespace.
+     * List Confluent API keys by namespace, filtered by name parameter.
      *
      * @param namespace The namespace
+     * @param name The name parameter, matched against the API key id
      * @return The list of Confluent API keys
      */
     @Get
-    public List<ApiKeyResponse> list(String namespace) {
-        Namespace ns = getNamespace(namespace);
-        return confluentApiKeyService.findAllForNamespace(ns);
+    public Mono<List<ApiKeyResponse>> list(String namespace, @QueryValue(defaultValue = "*") String name) {
+        return apiKeyService.findByWildcardName(getNamespace(namespace), name).collectList();
     }
 }

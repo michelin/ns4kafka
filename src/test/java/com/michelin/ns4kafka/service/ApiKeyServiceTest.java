@@ -18,28 +18,27 @@
  */
 package com.michelin.ns4kafka.service;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.when;
 
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
 
 @ExtendWith(MockitoExtension.class)
-class ConfluentApiKeyServiceTest {
+class ApiKeyServiceTest {
     @Mock
     ConfluentCloudClient confluentCloudClient;
 
     @InjectMocks
-    ConfluentApiKeyService confluentApiKeyService;
+    ApiKeyService apiKeyService;
 
     @Test
     void shouldListApiKeysOwnedByNamespaceKafkaUser() {
@@ -61,21 +60,39 @@ class ConfluentApiKeyServiceTest {
                         .build())
                 .build();
 
-        ApiKeyResponse anotherOwner = ApiKeyResponse.builder()
-                .id("key-other")
-                .spec(ApiKeyResponse.Spec.builder()
-                        .owner(ApiKeyResponse.Owner.builder()
-                                .id("sa-999")
-                                .kind("ServiceAccount")
-                                .build())
+        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(owned));
+
+        StepVerifier.create(apiKeyService.findAllForNamespace(namespace))
+                .expectNext(owned)
+                .verifyComplete();
+    }
+
+    @Test
+    void shouldListApiKeysWithNameParameter() {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
                         .build())
+                .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
                 .build();
 
-        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(owned, anotherOwner));
+        ApiKeyResponse key1 = ApiKeyResponse.builder().id("ABC1").build();
+        ApiKeyResponse key2 = ApiKeyResponse.builder().id("ABC2").build();
+        ApiKeyResponse key3 = ApiKeyResponse.builder().id("XYZ1").build();
 
-        List<ApiKeyResponse> actual = confluentApiKeyService.findAllForNamespace(namespace);
+        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(key1, key2, key3));
 
-        assertEquals(1, actual.size());
-        assertEquals("key-owned", actual.getFirst().id());
+        StepVerifier.create(apiKeyService.findByWildcardName(namespace, "*"))
+                .expectNext(key1, key2, key3)
+                .verifyComplete();
+        StepVerifier.create(apiKeyService.findByWildcardName(namespace, "ABC1"))
+                .expectNext(key1)
+                .verifyComplete();
+        StepVerifier.create(apiKeyService.findByWildcardName(namespace, "ABC?"))
+                .expectNext(key1, key2)
+                .verifyComplete();
+        StepVerifier.create(apiKeyService.findByWildcardName(namespace, "unknown*"))
+                .verifyComplete();
     }
 }
