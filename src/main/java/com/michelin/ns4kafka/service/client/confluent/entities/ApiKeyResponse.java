@@ -20,20 +20,30 @@ package com.michelin.ns4kafka.service.client.confluent.entities;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.micronaut.serde.annotation.Serdeable;
+import java.time.Instant;
 import lombok.Builder;
 
+/** API key response. */
 @Builder
 @Serdeable
-public record ApiKeyResponse(String id, Spec spec) {
+public record ApiKeyResponse(String id, Metadata metadata, Spec spec) {
+    /** API key metadata. */
+    @Builder
+    @Serdeable
+    public record Metadata(@JsonProperty("created_at") Instant createdAt) {}
+
+    /** API key spec. */
     @Builder
     @Serdeable
     public record Spec(
             @JsonProperty("display_name") String displayName, String description, Owner owner, Resource resource) {}
 
+    /** API key owner. */
     @Builder
     @Serdeable
     public record Owner(String id, String kind) {}
 
+    /** API key resource. */
     @Builder
     @Serdeable
     public record Resource(String id, String kind) {}

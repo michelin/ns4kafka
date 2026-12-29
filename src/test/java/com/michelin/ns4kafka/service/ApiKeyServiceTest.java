@@ -18,12 +18,18 @@
  */
 package com.michelin.ns4kafka.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.when;
 
+import com.michelin.ns4kafka.model.ApiKey;
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
+import com.michelin.ns4kafka.util.enumation.Kind;
+import java.time.Instant;
+import java.util.Date;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -50,20 +56,44 @@ class ApiKeyServiceTest {
                 .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
                 .build();
 
-        ApiKeyResponse owned = ApiKeyResponse.builder()
-                .id("key-owned")
+        ApiKeyResponse kafkaKey = ApiKeyResponse.builder()
+                .id("ABC1")
+                .metadata(ApiKeyResponse.Metadata.builder()
+                        .createdAt(Instant.parse("2026-01-01T10:00:00Z"))
+                        .build())
                 .spec(ApiKeyResponse.Spec.builder()
-                        .owner(ApiKeyResponse.Owner.builder()
-                                .id("sa-123")
-                                .kind("ServiceAccount")
-                                .build())
+                        .displayName("team-a-key")
+                        .description("Team A key")
+                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                        .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster"))
                         .build())
                 .build();
+        ApiKeyResponse keyWithoutResource = buildResponse("ABC2");
 
-        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(owned));
+        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(kafkaKey, keyWithoutResource));
 
         StepVerifier.create(apiKeyService.findAllForNamespace(namespace))
-                .expectNext(owned)
+                .assertNext(apiKey -> {
+                    assertEquals(Kind.API_KEY, apiKey.getKind());
+                    assertEquals("ABC1", apiKey.getMetadata().getName());
+                    assertEquals("team-a", apiKey.getMetadata().getNamespace());
+                    assertEquals("local", apiKey.getMetadata().getCluster());
+                    assertEquals(
+                            Date.from(Instant.parse("2026-01-01T10:00:00Z")),
+                            apiKey.getMetadata().getCreationTimestamp());
+                    assertEquals(
+                            new ApiKey.ApiKeySpec(
+                                    "team-a-key",
+                                    "Team A key",
+                                    new ApiKey.Reference("sa-123", "ServiceAccount"),
+                                    new ApiKey.Reference("lkc-abc", "Cluster")),
+                            apiKey.getSpec());
+                })
+                .assertNext(apiKey -> {
+                    assertEquals("ABC2", apiKey.getMetadata().getName());
+                    assertNull(apiKey.getMetadata().getCreationTimestamp());
+                    assertNull(apiKey.getSpec().getResource());
+                })
                 .verifyComplete();
     }
 
@@ -77,22 +107,36 @@ class ApiKeyServiceTest {
                 .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
                 .build();
 
-        ApiKeyResponse key1 = ApiKeyResponse.builder().id("ABC1").build();
-        ApiKeyResponse key2 = ApiKeyResponse.builder().id("ABC2").build();
-        ApiKeyResponse key3 = ApiKeyResponse.builder().id("XYZ1").build();
+        when(confluentCloudClient.listApiKeys("local", "sa-123"))
+                .thenReturn(Flux.just(buildResponse("ABC1"), buildResponse("ABC2"), buildResponse("XYZ1")));
 
-        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(key1, key2, key3));
+        StepVerifier.create(apiKeyService
+                        .findByWildcardName(namespace, "*")
+                        .map(apiKey -> apiKey.getMetadata().getName()))
+                .expectNext("ABC1", "ABC2", "XYZ1")
+                .verifyComplete();
+        StepVerifier.create(apiKeyService
+                        .findByWildcardName(namespace, "ABC1")
+                        .map(apiKey -> apiKey.getMetadata().getName()))
+                .expectNext("ABC1")
+                .verifyComplete();
+        StepVerifier.create(apiKeyService
+                        .findByWildcardName(namespace, "ABC?")
+                        .map(apiKey -> apiKey.getMetadata().getName()))
+                .expectNext("ABC1", "ABC2")
+                .verifyComplete();
+        StepVerifier.create(apiKeyService
+                        .findByWildcardName(namespace, "unknown*")
+                        .map(apiKey -> apiKey.getMetadata().getName()))
+                .verifyComplete();
+    }
 
-        StepVerifier.create(apiKeyService.findByWildcardName(namespace, "*"))
-                .expectNext(key1, key2, key3)
-                .verifyComplete();
-        StepVerifier.create(apiKeyService.findByWildcardName(namespace, "ABC1"))
-                .expectNext(key1)
-                .verifyComplete();
-        StepVerifier.create(apiKeyService.findByWildcardName(namespace, "ABC?"))
-                .expectNext(key1, key2)
-                .verifyComplete();
-        StepVerifier.create(apiKeyService.findByWildcardName(namespace, "unknown*"))
-                .verifyComplete();
+    private static ApiKeyResponse buildResponse(String id) {
+        return ApiKeyResponse.builder()
+                .id(id)
+                .spec(ApiKeyResponse.Spec.builder()
+                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                        .build())
+                .build();
     }
 }

@@ -226,8 +226,7 @@ public class ConfluentCloudClient {
     }
 
     /**
-     * List all the API keys of an owner, following the pagination. Kafka API keys of other clusters are excluded. API
-     * keys that are not bound to a Kafka cluster, such as Tableflow API keys, are included.
+     * List all the API keys of an owner, except those of other Kafka clusters, following the pagination.
      *
      * @param kafkaCluster The Kafka cluster
      * @param ownerId The owner id

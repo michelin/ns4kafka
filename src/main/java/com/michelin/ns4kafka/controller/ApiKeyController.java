@@ -19,10 +19,10 @@
 package com.michelin.ns4kafka.controller;
 
 import com.michelin.ns4kafka.controller.generic.NamespacedResourceController;
+import com.michelin.ns4kafka.model.ApiKey;
 import com.michelin.ns4kafka.model.AuditLog;
 import com.michelin.ns4kafka.service.ApiKeyService;
 import com.michelin.ns4kafka.service.NamespaceService;
-import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
 import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Get;
@@ -44,7 +44,7 @@ public class ApiKeyController extends NamespacedResourceController {
     /**
      * Constructor.
      *
-     * @param apiKeyService The Confluent API key service
+     * @param apiKeyService The API key service
      * @param namespaceService The namespace service
      * @param securityService The security service
      * @param applicationEventPublisher The application event publisher
@@ -59,14 +59,14 @@ public class ApiKeyController extends NamespacedResourceController {
     }
 
     /**
-     * List Confluent API keys by namespace, filtered by name parameter.
+     * List API keys by namespace, filtered by name parameter.
      *
      * @param namespace The namespace
-     * @param name The name parameter, matched against the API key id
-     * @return The list of Confluent API keys
+     * @param name The name parameter, matching the API key id
+     * @return A list of API keys
      */
     @Get
-    public Mono<List<ApiKeyResponse>> list(String namespace, @QueryValue(defaultValue = "*") String name) {
+    public Mono<List<ApiKey>> list(String namespace, @QueryValue(defaultValue = "*") String name) {
         return apiKeyService.findByWildcardName(getNamespace(namespace), name).collectList();
     }
 }

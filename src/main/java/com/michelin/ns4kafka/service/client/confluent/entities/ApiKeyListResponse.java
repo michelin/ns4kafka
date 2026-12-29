@@ -22,9 +22,11 @@ import io.micronaut.serde.annotation.Serdeable;
 import java.util.List;
 import lombok.Builder;
 
+/** API key list response. */
 @Builder
 @Serdeable
 public record ApiKeyListResponse(List<ApiKeyResponse> data, ListMetadata metadata) {
+    /** Pagination metadata. */
     @Builder
     @Serdeable
     public record ListMetadata(String next) {}

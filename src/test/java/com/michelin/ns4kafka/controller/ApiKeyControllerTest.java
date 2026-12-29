@@ -20,12 +20,12 @@ package com.michelin.ns4kafka.controller;
 
 import static org.mockito.Mockito.when;
 
+import com.michelin.ns4kafka.model.ApiKey;
 import com.michelin.ns4kafka.model.AuditLog;
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource;
 import com.michelin.ns4kafka.service.ApiKeyService;
 import com.michelin.ns4kafka.service.NamespaceService;
-import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
 import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.security.utils.SecurityService;
 import java.util.List;
@@ -65,15 +65,9 @@ class ApiKeyControllerTest {
                 .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
                 .build();
 
-        ApiKeyResponse apiKey = ApiKeyResponse.builder()
-                .id("key-1")
-                .spec(ApiKeyResponse.Spec.builder()
-                        .displayName("team-a-key")
-                        .owner(ApiKeyResponse.Owner.builder()
-                                .id("sa-123")
-                                .kind("ServiceAccount")
-                                .build())
-                        .build())
+        ApiKey apiKey = ApiKey.builder()
+                .metadata(Resource.Metadata.builder().name("key-1").build())
+                .spec(ApiKey.ApiKeySpec.builder().displayName("team-a-key").build())
                 .build();
 
         when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
