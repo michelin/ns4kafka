@@ -25,6 +25,7 @@ import io.micronaut.serde.annotation.Serdeable;
 @Serdeable
 public enum Kind {
     ACCESS_CONTROL_ENTRY("AccessControlEntry"),
+    API_KEY("ApiKey"),
     CHANGE_CONNECTOR_STATE("ChangeConnectorState"),
     CONNECT_CLUSTER("ConnectCluster"),
     CONNECTOR("Connector"),

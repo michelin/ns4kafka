@@ -107,7 +107,7 @@ public class TopicController extends NamespacedResourceController {
      * @param namespace The name
      * @param topic The topic name
      * @return The topic
-     * @deprecated use {@link #list(String, String)} instead.
+     * @deprecated Use {@link #list(String, String, List)} instead.
      */
     @Get("/{topic}")
     @Deprecated(since = "1.12.0")
