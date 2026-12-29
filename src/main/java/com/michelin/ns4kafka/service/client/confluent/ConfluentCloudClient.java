@@ -56,11 +56,11 @@ import reactor.core.publisher.Mono;
 public class ConfluentCloudClient {
     private static final String CONFLUENT_CLOUD_API_URL = "https://api.confluent.cloud";
     private static final String TABLEFLOW_TOPICS_PATH = "tableflow/v1/tableflow-topics";
+    private static final String PAGE_SIZE_PARAM = "page_size=";
     private static final String PAGE_TOKEN_PARAM = "page_token=";
     private static final String KAFKA_CLUSTER_ID_PREFIX = "lkc";
-    private static final int PAGE_SIZE = 1000;
-    private static final int API_KEYS_PAGE_SIZE = 100;
-    private static final int TABLEFLOW_PAGE_SIZE = 100;
+    private static final int PAGE_SIZE = 100;
+    private static final int ROLE_BINDINGS_PAGE_SIZE = 1000;
 
     private final HttpClient httpClient;
     private final List<ManagedClusterProperties> managedClusterProperties;
@@ -91,12 +91,12 @@ public class ConfluentCloudClient {
             includes = ReadTimeoutException.class)
     public Flux<TableflowTopicResponse> listTableflowTopics(String kafkaCluster) {
         ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
-        return listTableflowTopicsPage(config, null)
+        return listTableflowTopics(config, null)
                 .expand(response -> {
                     String pageToken = response.metadata() != null
                             ? extractPageToken(response.metadata().next())
                             : null;
-                    return pageToken != null ? listTableflowTopicsPage(config, pageToken) : Mono.empty();
+                    return pageToken != null ? listTableflowTopics(config, pageToken) : Mono.empty();
                 })
                 .flatMapIterable(response -> response.data() != null ? response.data() : List.of());
     }
@@ -307,14 +307,14 @@ public class ConfluentCloudClient {
      * @param pageToken The page token, or null for the first page
      * @return The Tableflow topics page
      */
-    private Mono<TableflowTopicListResponse> listTableflowTopicsPage(
+    private Mono<TableflowTopicListResponse> listTableflowTopics(
             ManagedClusterProperties.ConfluentCloudProperties config, @Nullable String pageToken) {
         HttpRequest<?> request = HttpRequest.GET(URI.create(StringUtils.prependUri(
                         CONFLUENT_CLOUD_API_URL,
                         TABLEFLOW_TOPICS_PATH + "?environment=" + config.getEnvironmentId()
                                 + "&spec.kafka_cluster=" + config.getClusterId()
-                                + "&page_size=" + TABLEFLOW_PAGE_SIZE
-                                + (pageToken != null ? "&page_token=" + pageToken : ""))))
+                                + "&" + PAGE_SIZE_PARAM + PAGE_SIZE
+                                + (pageToken != null ? "&" + PAGE_TOKEN_PARAM + pageToken : ""))))
                 .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
         return Mono.from(httpClient.retrieve(request, TableflowTopicListResponse.class));
@@ -333,7 +333,9 @@ public class ConfluentCloudClient {
         HttpRequest<?> request = HttpRequest.GET(URI.create(StringUtils.prependUri(
                         CONFLUENT_CLOUD_API_URL,
                         "/iam/v2/role-bindings?crn_pattern=" + crnPattern
-                                + (pageToken != null ? "&page_token=" + pageToken : "&page_size=" + PAGE_SIZE))))
+                                + (pageToken != null
+                                        ? "&" + PAGE_TOKEN_PARAM + pageToken
+                                        : "&" + PAGE_SIZE_PARAM + ROLE_BINDINGS_PAGE_SIZE))))
                 .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
         return Mono.from(httpClient.retrieve(request, RoleBindingListResponse.class));
@@ -353,8 +355,8 @@ public class ConfluentCloudClient {
                         CONFLUENT_CLOUD_API_URL,
                         "/iam/v2/api-keys?spec.owner=" + URLEncoder.encode(ownerId, StandardCharsets.UTF_8)
                                 + (pageToken != null
-                                        ? "&page_token=" + pageToken
-                                        : "&page_size=" + API_KEYS_PAGE_SIZE))))
+                                        ? "&" + PAGE_TOKEN_PARAM + pageToken
+                                        : "&" + PAGE_SIZE_PARAM + PAGE_SIZE))))
                 .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
 
         return Mono.from(httpClient.retrieve(request, ApiKeyListResponse.class));
