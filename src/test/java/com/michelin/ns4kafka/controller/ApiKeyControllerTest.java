@@ -191,8 +191,16 @@ class ApiKeyControllerTest {
 
         verify(apiKeyService).delete(apiKey1);
         verify(apiKeyService).delete(apiKey2);
-        verify(applicationEventPublisher).publishEvent(argThat(auditLog -> isDeletionOf(auditLog, apiKey1)));
-        verify(applicationEventPublisher).publishEvent(argThat(auditLog -> isDeletionOf(auditLog, apiKey2)));
+        verify(applicationEventPublisher)
+                .publishEvent(argThat(auditLog -> auditLog.getOperation() == ApplyStatus.DELETED
+                        && apiKey1.getMetadata().equals(auditLog.getMetadata())
+                        && apiKey1.getSpec().equals(auditLog.getBefore())
+                        && auditLog.getAfter() == null));
+        verify(applicationEventPublisher)
+                .publishEvent(argThat(auditLog -> auditLog.getOperation() == ApplyStatus.DELETED
+                        && apiKey2.getMetadata().equals(auditLog.getMetadata())
+                        && apiKey2.getSpec().equals(auditLog.getBefore())
+                        && auditLog.getAfter() == null));
     }
 
     @Test
@@ -224,7 +232,7 @@ class ApiKeyControllerTest {
     }
 
     @Test
-    void shouldReturnNotFoundWhenNoApiKeyToDelete() {
+    void shouldNotDeleteApiKeysWhenNotFound() {
         Namespace ns = Namespace.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("team-a")
@@ -281,13 +289,10 @@ class ApiKeyControllerTest {
 
         verify(apiKeyService, never()).delete(apiKey3);
         verify(applicationEventPublisher).publishEvent(any());
-        verify(applicationEventPublisher).publishEvent(argThat(auditLog -> isDeletionOf(auditLog, apiKey1)));
-    }
-
-    private static boolean isDeletionOf(AuditLog auditLog, ApiKey apiKey) {
-        return auditLog.getOperation() == ApplyStatus.DELETED
-                && apiKey.getMetadata().equals(auditLog.getMetadata())
-                && apiKey.getSpec().equals(auditLog.getBefore())
-                && auditLog.getAfter() == null;
+        verify(applicationEventPublisher)
+                .publishEvent(argThat(auditLog -> auditLog.getOperation() == ApplyStatus.DELETED
+                        && apiKey1.getMetadata().equals(auditLog.getMetadata())
+                        && apiKey1.getSpec().equals(auditLog.getBefore())
+                        && auditLog.getAfter() == null));
     }
 }

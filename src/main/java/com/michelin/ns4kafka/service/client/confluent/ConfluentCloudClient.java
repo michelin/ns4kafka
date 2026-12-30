@@ -62,7 +62,6 @@ public class ConfluentCloudClient {
     private static final String TABLEFLOW_TOPICS_PATH = "tableflow/v1/tableflow-topics";
     private static final String PAGE_SIZE_PARAM = "page_size=";
     private static final String PAGE_TOKEN_PARAM = "page_token=";
-    private static final String KAFKA_CLUSTER_ID_PREFIX = "lkc";
     private static final int PAGE_SIZE = 100;
     private static final int ROLE_BINDINGS_PAGE_SIZE = 1000;
 
@@ -230,7 +229,7 @@ public class ConfluentCloudClient {
     }
 
     /**
-     * List all the API keys of an owner, except those of other Kafka clusters, following the pagination.
+     * List all the API keys of an owner, following the pagination.
      *
      * @param kafkaCluster The Kafka cluster
      * @param ownerId The owner id
@@ -251,12 +250,7 @@ public class ConfluentCloudClient {
                             : null;
                     return pageToken != null ? listApiKeys(config, ownerId, pageToken) : Mono.empty();
                 })
-                .flatMapIterable(response -> response.data() != null ? response.data() : List.of())
-                .filter(apiKey -> apiKey.spec() == null
-                        || apiKey.spec().resource() == null
-                        || apiKey.spec().resource().id() == null
-                        || !apiKey.spec().resource().id().contains(KAFKA_CLUSTER_ID_PREFIX)
-                        || apiKey.spec().resource().id().equals(config.getClusterId()));
+                .flatMapIterable(response -> response.data() != null ? response.data() : List.of());
     }
 
     /**
@@ -289,7 +283,7 @@ public class ConfluentCloudClient {
      * Delete an API key.
      *
      * @param kafkaCluster The Kafka cluster
-     * @param apiKeyId The id of the API key to delete
+     * @param apiKeyId The API key id to delete
      * @return Completion of the Confluent Cloud delete request
      */
     @Retryable(
@@ -306,8 +300,9 @@ public class ConfluentCloudClient {
 
         return Mono.from(httpClient.retrieve(request, Argument.VOID, Argument.of(ConfluentCloudErrorResponse.class)))
                 // The API key may already be deleted, e.g. by a previous attempt that timed out
-                .onErrorComplete(error -> error instanceof HttpClientResponseException response
-                        && response.code() == HttpStatus.NOT_FOUND.getCode());
+                .onErrorResume(
+                        HttpClientResponseException.class,
+                        ex -> ex.getStatus().equals(HttpStatus.NOT_FOUND) ? Mono.empty() : Mono.error(ex));
     }
 
     /**

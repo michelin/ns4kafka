@@ -52,5 +52,5 @@ public record ApiKeyResponse(String id, Metadata metadata, Spec spec) {
     /** API key resource. */
     @Builder
     @Serdeable
-    public record Resource(String id, String kind) {}
+    public record Resource(String id, String kind, String environment) {}
 }
