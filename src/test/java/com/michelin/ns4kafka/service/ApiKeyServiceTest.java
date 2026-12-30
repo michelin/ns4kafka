@@ -20,6 +20,7 @@ package com.michelin.ns4kafka.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.michelin.ns4kafka.model.Namespace;
@@ -332,5 +333,21 @@ class ApiKeyServiceTest {
                             apiKey.getSpec());
                 })
                 .verifyComplete();
+    }
+
+    @Test
+    void shouldDeleteApiKeyFromItsCluster() {
+        ApiKey apiKey = ApiKey.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("ABC1")
+                        .cluster("local")
+                        .build())
+                .build();
+
+        when(confluentCloudClient.deleteApiKey("local", "ABC1")).thenReturn(Mono.empty());
+
+        StepVerifier.create(apiKeyService.delete(apiKey)).verifyComplete();
+
+        verify(confluentCloudClient).deleteApiKey("local", "ABC1");
     }
 }

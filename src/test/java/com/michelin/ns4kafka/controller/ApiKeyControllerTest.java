@@ -37,6 +37,9 @@ import com.michelin.ns4kafka.service.NamespaceService;
 import com.michelin.ns4kafka.util.enumation.ApplyStatus;
 import com.michelin.ns4kafka.util.exception.ResourceValidationException;
 import io.micronaut.context.event.ApplicationEventPublisher;
+import io.micronaut.http.HttpResponse;
+import io.micronaut.http.HttpStatus;
+import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.security.utils.SecurityService;
 import java.util.List;
 import java.util.Optional;
@@ -154,5 +157,137 @@ class ApiKeyControllerTest {
 
         verify(apiKeyService, never()).create(any(), any());
         verify(applicationEventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void shouldDeleteApiKeysMatchingName() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
+                .build();
+        ApiKey apiKey1 = ApiKey.builder()
+                .metadata(Resource.Metadata.builder().name("ABC1").build())
+                .spec(ApiKey.ApiKeySpec.builder().displayName("ABC1-name").build())
+                .build();
+        ApiKey apiKey2 = ApiKey.builder()
+                .metadata(Resource.Metadata.builder().name("ABC2").build())
+                .spec(ApiKey.ApiKeySpec.builder().displayName("ABC2-name").build())
+                .build();
+
+        when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
+        when(apiKeyService.findByWildcardName(ns, "ABC*")).thenReturn(Flux.just(apiKey1, apiKey2));
+        when(apiKeyService.delete(any())).thenReturn(Mono.empty());
+        when(securityService.username()).thenReturn(Optional.of("test-user"));
+
+        StepVerifier.create(apiKeyController.delete("team-a", "ABC*", false))
+                .assertNext(response -> {
+                    assertEquals(HttpStatus.OK, response.getStatus());
+                    assertEquals(List.of(apiKey1, apiKey2), response.body());
+                })
+                .verifyComplete();
+
+        verify(apiKeyService).delete(apiKey1);
+        verify(apiKeyService).delete(apiKey2);
+        verify(applicationEventPublisher).publishEvent(argThat(auditLog -> isDeletionOf(auditLog, apiKey1)));
+        verify(applicationEventPublisher).publishEvent(argThat(auditLog -> isDeletionOf(auditLog, apiKey2)));
+    }
+
+    @Test
+    void shouldNotDeleteApiKeysInDryRunMode() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
+                .build();
+        ApiKey apiKey = ApiKey.builder()
+                .metadata(Resource.Metadata.builder().name("ABC1").build())
+                .spec(ApiKey.ApiKeySpec.builder().displayName("ABC1-name").build())
+                .build();
+
+        when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
+        when(apiKeyService.findByWildcardName(ns, "ABC1")).thenReturn(Flux.just(apiKey));
+
+        StepVerifier.create(apiKeyController.delete("team-a", "ABC1", true))
+                .assertNext(response -> {
+                    assertEquals(HttpStatus.OK, response.getStatus());
+                    assertEquals(List.of(apiKey), response.body());
+                })
+                .verifyComplete();
+
+        verify(apiKeyService, never()).delete(any());
+        verify(applicationEventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void shouldReturnNotFoundWhenNoApiKeyToDelete() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
+                .build();
+
+        when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
+        when(apiKeyService.findByWildcardName(ns, "unknown")).thenReturn(Flux.empty());
+
+        StepVerifier.create(apiKeyController.delete("team-a", "unknown", false))
+                .assertNext(response -> assertEquals(HttpStatus.NOT_FOUND, response.getStatus()))
+                .verifyComplete();
+
+        verify(apiKeyService, never()).delete(any());
+        verify(applicationEventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void shouldOnlyAuditDeletedApiKeysWhenDeletionFails() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
+                .build();
+        ApiKey apiKey1 = ApiKey.builder()
+                .metadata(Resource.Metadata.builder().name("ABC1").build())
+                .spec(ApiKey.ApiKeySpec.builder().displayName("ABC1-name").build())
+                .build();
+        ApiKey apiKey2 = ApiKey.builder()
+                .metadata(Resource.Metadata.builder().name("ABC2").build())
+                .spec(ApiKey.ApiKeySpec.builder().displayName("ABC2-name").build())
+                .build();
+        ApiKey apiKey3 = ApiKey.builder()
+                .metadata(Resource.Metadata.builder().name("ABC3").build())
+                .spec(ApiKey.ApiKeySpec.builder().displayName("ABC3-name").build())
+                .build();
+
+        HttpClientResponseException error =
+                new HttpClientResponseException("Forbidden", HttpResponse.status(HttpStatus.FORBIDDEN));
+
+        when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
+        when(apiKeyService.findByWildcardName(ns, "*")).thenReturn(Flux.just(apiKey1, apiKey2, apiKey3));
+        when(apiKeyService.delete(apiKey1)).thenReturn(Mono.empty());
+        when(apiKeyService.delete(apiKey2)).thenReturn(Mono.error(error));
+        when(securityService.username()).thenReturn(Optional.of("test-user"));
+
+        StepVerifier.create(apiKeyController.delete("team-a", "*", false))
+                .expectErrorSatisfies(actual -> assertEquals(error, actual))
+                .verify();
+
+        verify(apiKeyService, never()).delete(apiKey3);
+        verify(applicationEventPublisher).publishEvent(any());
+        verify(applicationEventPublisher).publishEvent(argThat(auditLog -> isDeletionOf(auditLog, apiKey1)));
+    }
+
+    private static boolean isDeletionOf(AuditLog auditLog, ApiKey apiKey) {
+        return auditLog.getOperation() == ApplyStatus.DELETED
+                && apiKey.getMetadata().equals(auditLog.getMetadata())
+                && apiKey.getSpec().equals(auditLog.getBefore())
+                && auditLog.getAfter() == null;
     }
 }

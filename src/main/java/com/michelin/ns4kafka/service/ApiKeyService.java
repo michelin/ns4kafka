@@ -137,6 +137,17 @@ public class ApiKeyService {
     }
 
     /**
+     * Delete an API key.
+     *
+     * @param apiKey The API key to delete
+     * @return Completion of the deletion
+     */
+    public Mono<Void> delete(ApiKey apiKey) {
+        return confluentCloudClient.deleteApiKey(
+                apiKey.getMetadata().getCluster(), apiKey.getMetadata().getName());
+    }
+
+    /**
      * Build an API key resource from the given Confluent Cloud response.
      *
      * @param namespace The namespace

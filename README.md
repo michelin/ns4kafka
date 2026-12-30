@@ -43,7 +43,6 @@ Ns4Kafka brings a namespace-based deployment model for Kafka resources, inspired
     * [Managed Kafka Clusters](#managed-kafka-clusters)
       * [Self-Managed](#self-managed)
       * [Confluent Cloud](#confluent-cloud)
-        * [API Key Deletion](#api-key-deletion)
     * [Audit Log](#audit-log)
       * [Console](#console)
       * [Kafka](#kafka-1)
@@ -460,14 +459,6 @@ The API key scope depends on the managed resources:
 - Tableflow requires a Tableflow API key.
 
 A global API key can be used for all of them. See [API key resource scopes](https://docs.confluent.io/cloud/current/security/authenticate/workload-identities/service-accounts/api-keys/overview.html#resource-scopes).
-
-#### API Key Deletion
-
-Use `DELETE /api/namespaces/{namespace}/users/{user}/api-keys?apiKey={keyId}` to revoke one Kafka API key.
-The caller needs the `users/api-keys` DELETE permission. The user must match the service account ID in the namespace.
-Ns4Kafka uses the cluster's Confluent Cloud management credentials to read the key and verify its owner and resource
-before deleting it. No secret is required. Add `dryrun=true` to check ownership without revoking the key.
-Success returns HTTP 204; missing keys and keys outside the namespace's account or cluster return HTTP 404.
 
 ### Audit Log
 

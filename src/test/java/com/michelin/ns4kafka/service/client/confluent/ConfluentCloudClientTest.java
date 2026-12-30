@@ -19,18 +19,14 @@
 package com.michelin.ns4kafka.service.client.confluent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
-import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyMetadata;
-import com.michelin.ns4kafka.util.exception.ResourceValidationException;
+import io.micronaut.core.type.Argument;
+import io.micronaut.http.HttpHeaders;
 import io.micronaut.http.HttpMethod;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpResponse;
@@ -41,107 +37,66 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.reactivestreams.Publisher;
 import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
 @ExtendWith(MockitoExtension.class)
 class ConfluentCloudClientTest {
-    private static final String OWNER = "sa-test";
-    private static final String KEY = "KEY123";
-    private static final String CLUSTER = "lkc-test";
-    private static final String URI = "https://api.confluent.cloud/iam/v2/api-keys/" + KEY;
-
     @Mock
-    HttpClient http;
+    HttpClient httpClient;
 
-    private ManagedClusterProperties cluster;
-    private ConfluentCloudClient client;
+    ConfluentCloudClient confluentCloudClient;
 
     @BeforeEach
     void setUp() {
-        cluster = new ManagedClusterProperties("cloud", ManagedClusterProperties.KafkaProvider.CONFLUENT_CLOUD);
-        ManagedClusterProperties.ConfluentCloudProperties config =
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
                 new ManagedClusterProperties.ConfluentCloudProperties();
-        config.setBasicAuthUsername("management");
-        config.setBasicAuthPassword("password");
-        config.setClusterId(CLUSTER);
-        cluster.setConfluentCloud(config);
-        client = new ConfluentCloudClient(http, List.of(cluster));
-    }
+        confluentCloud.setBasicAuthUsername("username");
+        confluentCloud.setBasicAuthPassword("password");
 
-    private void lookup(String key, String owner, String resource) {
-        ApiKeyMetadata.Spec spec = new ApiKeyMetadata.Spec(
-                new ApiKeyMetadata.Reference(owner), resource == null ? null : new ApiKeyMetadata.Reference(resource));
-        when(http.retrieve(
-                        argThat((HttpRequest<?> req) -> req.getMethod() == HttpMethod.GET
-                                && URI.equals(req.getUri().toString())),
-                        eq(ApiKeyMetadata.class)))
-                .thenReturn(Mono.just(new ApiKeyMetadata(key, spec)));
+        ManagedClusterProperties properties =
+                new ManagedClusterProperties("cloud", ManagedClusterProperties.KafkaProvider.CONFLUENT_CLOUD);
+        properties.setConfluentCloud(confluentCloud);
+
+        confluentCloudClient = new ConfluentCloudClient(httpClient, List.of(properties));
     }
 
     @Test
-    void shouldDeleteOnlyTheVerifiedKey() {
-        lookup(KEY, OWNER, CLUSTER);
-        when(http.exchange(
-                        argThat((HttpRequest<?> req) -> req.getMethod() == HttpMethod.DELETE
-                                && URI.equals(req.getUri().toString())),
-                        eq(Void.class)))
-                .thenReturn(Mono.just(HttpResponse.noContent()));
-        assertEquals(
-                Boolean.TRUE, client.deleteApiKey("cloud", OWNER, KEY, false).block());
-        verify(http).exchange(any(HttpRequest.class), eq(Void.class));
+    void shouldDeleteApiKey() {
+        mockDeletion(Mono.empty());
+
+        StepVerifier.create(confluentCloudClient.deleteApiKey("cloud", "ABC1")).verifyComplete();
     }
 
     @Test
-    void shouldOnlyReadDuringDryRun() {
-        lookup(KEY, OWNER, CLUSTER);
-        assertEquals(
-                Boolean.TRUE, client.deleteApiKey("cloud", OWNER, KEY, true).block());
-        verify(http, never()).exchange(any(HttpRequest.class), eq(Void.class));
-    }
+    void shouldCompleteWhenApiKeyIsAlreadyDeleted() {
+        mockDeletion(Mono.error(new HttpClientResponseException("Not Found", HttpResponse.notFound())));
 
-    @ParameterizedTest
-    @CsvSource({"OTHER,sa-test,lkc-test", "KEY123,sa-other,lkc-test", "KEY123,sa-test,lkc-dr", "KEY123,sa-test,"})
-    void shouldNotDeleteAnUnverifiedKey(String key, String owner, String resource) {
-        lookup(key, owner, resource);
-        assertEquals(
-                Boolean.FALSE, client.deleteApiKey("cloud", OWNER, KEY, false).block());
-        verify(http, never()).exchange(any(HttpRequest.class), eq(Void.class));
+        StepVerifier.create(confluentCloudClient.deleteApiKey("cloud", "ABC1")).verifyComplete();
     }
 
     @Test
-    void shouldNotDeleteAfterLookupFailure() {
-        when(http.retrieve(any(HttpRequest.class), eq(ApiKeyMetadata.class)))
-                .thenReturn(Mono.error(new HttpClientResponseException("upstream", HttpResponse.notFound())));
-        assertEquals(
-                Boolean.FALSE, client.deleteApiKey("cloud", OWNER, KEY, false).block());
-        verify(http, never()).exchange(any(HttpRequest.class), eq(Void.class));
+    void shouldFailWhenConfluentCloudRejectsApiKeyDeletion() {
+        HttpClientResponseException error =
+                new HttpClientResponseException("Forbidden", HttpResponse.status(HttpStatus.FORBIDDEN));
+        mockDeletion(Mono.error(error));
+
+        StepVerifier.create(confluentCloudClient.deleteApiKey("cloud", "ABC1"))
+                .expectErrorSatisfies(actual -> assertEquals(error, actual))
+                .verify();
     }
 
-    @Test
-    void shouldPropagateDeletionFailureWithoutRetry() {
-        lookup(KEY, OWNER, CLUSTER);
-        when(http.exchange(any(HttpRequest.class), eq(Void.class)))
-                .thenReturn(Mono.error(
-                        new HttpClientResponseException("upstream", HttpResponse.status(HttpStatus.FORBIDDEN))));
-        Mono<Boolean> deletion = client.deleteApiKey("cloud", OWNER, KEY, false);
-        HttpClientResponseException error = assertThrows(HttpClientResponseException.class, deletion::block);
-        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatus());
-        verify(http).exchange(any(HttpRequest.class), eq(Void.class));
-    }
-
-    @Test
-    void shouldRejectUnsupportedTargetsBeforeLookup() {
-        assertThrows(ResourceValidationException.class, () -> client.deleteApiKey("cloud", "pool-test", KEY, false));
-        assertThrows(ResourceValidationException.class, () -> client.deleteApiKey("cloud", OWNER, "../other", false));
-        cluster.getConfluentCloud().setClusterId("GLOBAL");
-        assertThrows(ResourceValidationException.class, () -> client.deleteApiKey("cloud", OWNER, KEY, false));
-        cluster.getConfluentCloud().setClusterId(CLUSTER);
-        cluster.setProvider(ManagedClusterProperties.KafkaProvider.SELF_MANAGED);
-        assertThrows(ResourceValidationException.class, () -> client.deleteApiKey("cloud", OWNER, KEY, false));
-        verifyNoInteractions(http);
+    private void mockDeletion(Publisher<Void> result) {
+        when(httpClient.retrieve(
+                        argThat((HttpRequest<Object> request) -> request.getMethod() == HttpMethod.DELETE
+                                && "https://api.confluent.cloud/iam/v2/api-keys/ABC1"
+                                        .equals(request.getUri().toString())
+                                && request.getHeaders().contains(HttpHeaders.AUTHORIZATION)),
+                        eq(Argument.VOID),
+                        any(Argument.class)))
+                .thenReturn(result);
     }
 }
