@@ -35,13 +35,10 @@ import com.michelin.ns4kafka.repository.NamespaceRepository;
 import com.michelin.ns4kafka.service.AclService;
 import com.michelin.ns4kafka.service.StreamService;
 import java.time.Instant;
-import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.CreateAclsResult;
@@ -153,12 +150,15 @@ class AccessControlEntryAsyncExecutorTest {
         when(streamService.findAllForCluster("local")).thenReturn(List.of(kafkaStream));
         when(aclService.isPublicAcl(any())).thenReturn(false);
         when(namespaceRepository.findByName("ns1")).thenReturn(Optional.of(namespace));
-        when(adminClient.createAcls(anyCollection())).thenAnswer(invocation -> {
-            when(createAclsResult.values())
-                    .thenReturn(invocation.<Collection<AclBinding>>getArgument(0).stream()
-                            .collect(Collectors.toMap(Function.identity(), _ -> KafkaFuture.completedFuture(null))));
-            return createAclsResult;
-        });
+        when(adminClient.createAcls(anyCollection())).thenReturn(createAclsResult);
+        when(createAclsResult.values())
+                .thenReturn(Map.of(
+                        READ_ACL_BINDING,
+                        KafkaFuture.completedFuture(null),
+                        STREAM_CREATE_ACL_BINDING,
+                        KafkaFuture.completedFuture(null),
+                        STREAM_DELETE_ACL_BINDING,
+                        KafkaFuture.completedFuture(null)));
         when(aclService.findByName("ns1", "ns1-acl")).thenReturn(Optional.of(acl));
         when(streamService.findByName(namespace, "ns1-stream")).thenReturn(Optional.of(kafkaStream));
 
@@ -213,12 +213,8 @@ class AccessControlEntryAsyncExecutorTest {
         when(streamService.findAllForCluster("local")).thenReturn(List.of());
         when(aclService.isPublicAcl(any())).thenReturn(false);
         when(namespaceRepository.findByName("ns1")).thenReturn(Optional.of(namespace));
-        when(adminClient.createAcls(anyCollection())).thenAnswer(invocation -> {
-            when(createAclsResult.values())
-                    .thenReturn(invocation.<Collection<AclBinding>>getArgument(0).stream()
-                            .collect(Collectors.toMap(Function.identity(), _ -> KafkaFuture.completedFuture(null))));
-            return createAclsResult;
-        });
+        when(adminClient.createAcls(anyCollection())).thenReturn(createAclsResult);
+        when(createAclsResult.values()).thenReturn(Map.of(READ_ACL_BINDING, KafkaFuture.completedFuture(null)));
         when(aclService.findByName("ns1", "ns1-acl")).thenReturn(Optional.of(acl));
 
         aclAsyncExecutor.run();
@@ -266,14 +262,10 @@ class AccessControlEntryAsyncExecutorTest {
         when(streamService.findAllForCluster("local")).thenReturn(List.of());
         when(aclService.isPublicAcl(any())).thenReturn(false);
         when(namespaceRepository.findByName("ns1")).thenReturn(Optional.of(namespace));
-        when(adminClient.createAcls(anyCollection())).thenAnswer(invocation -> {
-            KafkaFutureImpl<Void> failedCreation = new KafkaFutureImpl<>();
-            failedCreation.completeExceptionally(new RuntimeException("error"));
-            when(createAclsResult.values())
-                    .thenReturn(invocation.<Collection<AclBinding>>getArgument(0).stream()
-                            .collect(Collectors.toMap(Function.identity(), _ -> failedCreation)));
-            return createAclsResult;
-        });
+        KafkaFutureImpl<Void> failedCreation = new KafkaFutureImpl<>();
+        failedCreation.completeExceptionally(new RuntimeException("error"));
+        when(adminClient.createAcls(anyCollection())).thenReturn(createAclsResult);
+        when(createAclsResult.values()).thenReturn(Map.of(READ_ACL_BINDING, failedCreation));
         when(aclService.findByName("ns1", "ns1-acl")).thenReturn(Optional.of(acl));
 
         aclAsyncExecutor.run();
@@ -451,12 +443,8 @@ class AccessControlEntryAsyncExecutorTest {
         when(streamService.findAllForCluster("local")).thenReturn(List.of());
         when(aclService.isPublicAcl(any())).thenReturn(false);
         when(namespaceRepository.findByName("ns1")).thenReturn(Optional.of(namespace));
-        when(adminClient.createAcls(anyCollection())).thenAnswer(invocation -> {
-            when(createAclsResult.values())
-                    .thenReturn(invocation.<Collection<AclBinding>>getArgument(0).stream()
-                            .collect(Collectors.toMap(Function.identity(), _ -> KafkaFuture.completedFuture(null))));
-            return createAclsResult;
-        });
+        when(adminClient.createAcls(anyCollection())).thenReturn(createAclsResult);
+        when(createAclsResult.values()).thenReturn(Map.of(READ_ACL_BINDING, KafkaFuture.completedFuture(null)));
         when(aclService.findByName("ns1", "ns1-acl")).thenReturn(Optional.empty());
 
         aclAsyncExecutor.run();
@@ -518,12 +506,8 @@ class AccessControlEntryAsyncExecutorTest {
         when(streamService.findAllForCluster("local")).thenReturn(List.of());
         when(aclService.isPublicAcl(any())).thenReturn(false);
         when(namespaceRepository.findByName("ns1")).thenReturn(Optional.of(namespace));
-        when(adminClient.createAcls(anyCollection())).thenAnswer(invocation -> {
-            when(createAclsResult.values())
-                    .thenReturn(invocation.<Collection<AclBinding>>getArgument(0).stream()
-                            .collect(Collectors.toMap(Function.identity(), _ -> KafkaFuture.completedFuture(null))));
-            return createAclsResult;
-        });
+        when(adminClient.createAcls(anyCollection())).thenReturn(createAclsResult);
+        when(createAclsResult.values()).thenReturn(Map.of(READ_ACL_BINDING, KafkaFuture.completedFuture(null)));
         when(aclService.findByName("ns1", "ns1-acl")).thenReturn(Optional.of(storedAcl));
 
         aclAsyncExecutor.run();
@@ -585,12 +569,8 @@ class AccessControlEntryAsyncExecutorTest {
         when(streamService.findAllForCluster("local")).thenReturn(List.of());
         when(aclService.isPublicAcl(any())).thenReturn(false);
         when(namespaceRepository.findByName("ns1")).thenReturn(Optional.of(namespace));
-        when(adminClient.createAcls(anyCollection())).thenAnswer(invocation -> {
-            when(createAclsResult.values())
-                    .thenReturn(invocation.<Collection<AclBinding>>getArgument(0).stream()
-                            .collect(Collectors.toMap(Function.identity(), _ -> KafkaFuture.completedFuture(null))));
-            return createAclsResult;
-        });
+        when(adminClient.createAcls(anyCollection())).thenReturn(createAclsResult);
+        when(createAclsResult.values()).thenReturn(Map.of(READ_ACL_BINDING, KafkaFuture.completedFuture(null)));
         when(aclService.findByName("ns1", "ns1-acl")).thenReturn(Optional.of(acl));
 
         aclAsyncExecutor.run();
@@ -682,12 +662,8 @@ class AccessControlEntryAsyncExecutorTest {
         when(streamService.findAllForCluster("local")).thenReturn(List.of());
         when(aclService.isPublicAcl(any())).thenReturn(false);
         when(namespaceRepository.findByName("ns1")).thenReturn(Optional.of(aclNamespace));
-        when(adminClient.createAcls(anyCollection())).thenAnswer(invocation -> {
-            when(createAclsResult.values())
-                    .thenReturn(invocation.<Collection<AclBinding>>getArgument(0).stream()
-                            .collect(Collectors.toMap(Function.identity(), _ -> KafkaFuture.completedFuture(null))));
-            return createAclsResult;
-        });
+        when(adminClient.createAcls(anyCollection())).thenReturn(createAclsResult);
+        when(createAclsResult.values()).thenReturn(Map.of(READ_ACL_BINDING, KafkaFuture.completedFuture(null)));
         when(adminClient.deleteAcls(anyCollection())).thenReturn(deleteAclsResult);
         when(deleteAclsResult.values()).thenReturn(Map.of());
         when(aclService.findByName("ns1", "ns1-acl")).thenReturn(Optional.of(aclModeAcl));
@@ -743,12 +719,8 @@ class AccessControlEntryAsyncExecutorTest {
         when(aclService.findAllForCluster("local")).thenReturn(List.of(publicAcl));
         when(streamService.findAllForCluster("local")).thenReturn(List.of());
         when(aclService.isPublicAcl(publicAcl)).thenReturn(true);
-        when(adminClient.createAcls(anyCollection())).thenAnswer(invocation -> {
-            when(createAclsResult.values())
-                    .thenReturn(invocation.<Collection<AclBinding>>getArgument(0).stream()
-                            .collect(Collectors.toMap(Function.identity(), _ -> KafkaFuture.completedFuture(null))));
-            return createAclsResult;
-        });
+        when(adminClient.createAcls(anyCollection())).thenReturn(createAclsResult);
+        when(createAclsResult.values()).thenReturn(Map.of(publicAclBinding, KafkaFuture.completedFuture(null)));
         when(aclService.findByName("ns1", "ns1-acl")).thenReturn(Optional.of(publicAcl));
 
         aclAsyncExecutor.run();

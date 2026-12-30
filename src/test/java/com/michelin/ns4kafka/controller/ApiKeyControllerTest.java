@@ -168,38 +168,38 @@ class ApiKeyControllerTest {
                         .build())
                 .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
                 .build();
-        ApiKey apiKey1 = ApiKey.builder()
+        ApiKey apiKey = ApiKey.builder()
                 .metadata(Resource.Metadata.builder().name("ABC1").build())
                 .spec(ApiKey.ApiKeySpec.builder().displayName("ABC1-name").build())
                 .build();
-        ApiKey apiKey2 = ApiKey.builder()
+        ApiKey otherApiKey = ApiKey.builder()
                 .metadata(Resource.Metadata.builder().name("ABC2").build())
                 .spec(ApiKey.ApiKeySpec.builder().displayName("ABC2-name").build())
                 .build();
 
         when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
-        when(apiKeyService.findByWildcardName(ns, "ABC*")).thenReturn(Flux.just(apiKey1, apiKey2));
+        when(apiKeyService.findByWildcardName(ns, "ABC*")).thenReturn(Flux.just(apiKey, otherApiKey));
         when(apiKeyService.delete(any())).thenReturn(Mono.empty());
         when(securityService.username()).thenReturn(Optional.of("test-user"));
 
         StepVerifier.create(apiKeyController.delete("team-a", "ABC*", false))
                 .assertNext(response -> {
                     assertEquals(HttpStatus.OK, response.getStatus());
-                    assertEquals(List.of(apiKey1, apiKey2), response.body());
+                    assertEquals(List.of(apiKey, otherApiKey), response.body());
                 })
                 .verifyComplete();
 
-        verify(apiKeyService).delete(apiKey1);
-        verify(apiKeyService).delete(apiKey2);
+        verify(apiKeyService).delete(apiKey);
+        verify(apiKeyService).delete(otherApiKey);
         verify(applicationEventPublisher)
                 .publishEvent(argThat(auditLog -> auditLog.getOperation() == ApplyStatus.DELETED
-                        && apiKey1.getMetadata().equals(auditLog.getMetadata())
-                        && apiKey1.getSpec().equals(auditLog.getBefore())
+                        && apiKey.getMetadata().equals(auditLog.getMetadata())
+                        && apiKey.getSpec().equals(auditLog.getBefore())
                         && auditLog.getAfter() == null));
         verify(applicationEventPublisher)
                 .publishEvent(argThat(auditLog -> auditLog.getOperation() == ApplyStatus.DELETED
-                        && apiKey2.getMetadata().equals(auditLog.getMetadata())
-                        && apiKey2.getSpec().equals(auditLog.getBefore())
+                        && otherApiKey.getMetadata().equals(auditLog.getMetadata())
+                        && otherApiKey.getSpec().equals(auditLog.getBefore())
                         && auditLog.getAfter() == null));
     }
 
@@ -261,15 +261,15 @@ class ApiKeyControllerTest {
                         .build())
                 .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
                 .build();
-        ApiKey apiKey1 = ApiKey.builder()
+        ApiKey deletedApiKey = ApiKey.builder()
                 .metadata(Resource.Metadata.builder().name("ABC1").build())
                 .spec(ApiKey.ApiKeySpec.builder().displayName("ABC1-name").build())
                 .build();
-        ApiKey apiKey2 = ApiKey.builder()
+        ApiKey failedApiKey = ApiKey.builder()
                 .metadata(Resource.Metadata.builder().name("ABC2").build())
                 .spec(ApiKey.ApiKeySpec.builder().displayName("ABC2-name").build())
                 .build();
-        ApiKey apiKey3 = ApiKey.builder()
+        ApiKey remainingApiKey = ApiKey.builder()
                 .metadata(Resource.Metadata.builder().name("ABC3").build())
                 .spec(ApiKey.ApiKeySpec.builder().displayName("ABC3-name").build())
                 .build();
@@ -278,21 +278,22 @@ class ApiKeyControllerTest {
                 new HttpClientResponseException("Forbidden", HttpResponse.status(HttpStatus.FORBIDDEN));
 
         when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
-        when(apiKeyService.findByWildcardName(ns, "*")).thenReturn(Flux.just(apiKey1, apiKey2, apiKey3));
-        when(apiKeyService.delete(apiKey1)).thenReturn(Mono.empty());
-        when(apiKeyService.delete(apiKey2)).thenReturn(Mono.error(error));
+        when(apiKeyService.findByWildcardName(ns, "*"))
+                .thenReturn(Flux.just(deletedApiKey, failedApiKey, remainingApiKey));
+        when(apiKeyService.delete(deletedApiKey)).thenReturn(Mono.empty());
+        when(apiKeyService.delete(failedApiKey)).thenReturn(Mono.error(error));
         when(securityService.username()).thenReturn(Optional.of("test-user"));
 
         StepVerifier.create(apiKeyController.delete("team-a", "*", false))
                 .expectErrorSatisfies(actual -> assertEquals(error, actual))
                 .verify();
 
-        verify(apiKeyService, never()).delete(apiKey3);
+        verify(apiKeyService, never()).delete(remainingApiKey);
         verify(applicationEventPublisher).publishEvent(any());
         verify(applicationEventPublisher)
                 .publishEvent(argThat(auditLog -> auditLog.getOperation() == ApplyStatus.DELETED
-                        && apiKey1.getMetadata().equals(auditLog.getMetadata())
-                        && apiKey1.getSpec().equals(auditLog.getBefore())
+                        && deletedApiKey.getMetadata().equals(auditLog.getMetadata())
+                        && deletedApiKey.getSpec().equals(auditLog.getBefore())
                         && auditLog.getAfter() == null));
     }
 }

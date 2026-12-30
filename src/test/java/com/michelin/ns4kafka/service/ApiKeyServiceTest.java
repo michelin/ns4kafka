@@ -119,21 +119,21 @@ class ApiKeyServiceTest {
                 .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
                 .build();
 
-        ApiKeyResponse key1 = ApiKeyResponse.builder()
+        ApiKeyResponse response = ApiKeyResponse.builder()
                 .id("ABC1")
                 .spec(ApiKeyResponse.Spec.builder()
                         .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
                         .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster", null))
                         .build())
                 .build();
-        ApiKeyResponse key2 = ApiKeyResponse.builder()
+        ApiKeyResponse responseWithSamePrefix = ApiKeyResponse.builder()
                 .id("ABC2")
                 .spec(ApiKeyResponse.Spec.builder()
                         .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
                         .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster", null))
                         .build())
                 .build();
-        ApiKeyResponse key3 = ApiKeyResponse.builder()
+        ApiKeyResponse responseWithOtherPrefix = ApiKeyResponse.builder()
                 .id("XYZ1")
                 .spec(ApiKeyResponse.Spec.builder()
                         .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
@@ -148,7 +148,8 @@ class ApiKeyServiceTest {
         cluster.setConfluentCloud(confluentCloud);
 
         when(managedClusterProperties.stream()).thenAnswer(_ -> Stream.of(cluster));
-        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(key1, key2, key3));
+        when(confluentCloudClient.listApiKeys("local", "sa-123"))
+                .thenReturn(Flux.just(response, responseWithSamePrefix, responseWithOtherPrefix));
 
         StepVerifier.create(apiKeyService
                         .findByWildcardName(namespace, "*")
