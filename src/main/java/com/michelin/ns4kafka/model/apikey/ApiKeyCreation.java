@@ -16,45 +16,29 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package com.michelin.ns4kafka.model;
-
-import static com.michelin.ns4kafka.util.enumation.Kind.KAFKA_USER_API_KEY;
+package com.michelin.ns4kafka.model.apikey;
 
 import io.micronaut.serde.annotation.Serdeable;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.time.LocalDate;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
-import lombok.EqualsAndHashCode;
-import lombok.Getter;
 import lombok.NoArgsConstructor;
 
-/** Kafka user API key. */
+/** API key creation. */
 @Data
+@Builder
 @Serdeable
-@EqualsAndHashCode(callSuper = true)
-public class KafkaUserApiKey extends Resource {
-    private KafkaUserApiKeySpec spec;
+@NoArgsConstructor
+@AllArgsConstructor
+public class ApiKeyCreation {
+    @NotBlank private String displayName;
 
-    /**
-     * Constructor.
-     *
-     * @param metadata The metadata
-     * @param spec The spec
-     */
-    @Builder
-    public KafkaUserApiKey(Metadata metadata, KafkaUserApiKeySpec spec) {
-        super("v1", KAFKA_USER_API_KEY, metadata);
-        this.spec = spec;
-    }
+    private String description;
+    private LocalDate expiresAt;
 
-    /** Kafka user API key spec. */
-    @Getter
-    @Builder
-    @Serdeable
-    @NoArgsConstructor
-    @AllArgsConstructor
-    public static class KafkaUserApiKeySpec {
-        private String apiKey;
-        private String apiSecret;
-    }
+    @NotNull @Builder.Default
+    private ApiKey.Scope scope = ApiKey.Scope.KAFKA_CLUSTER;
 }

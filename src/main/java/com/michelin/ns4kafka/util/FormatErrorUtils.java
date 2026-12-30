@@ -538,6 +538,16 @@ public class FormatErrorUtils {
     }
 
     /**
+     * Invalid API key scope not configured for the cluster.
+     *
+     * @param invalidScopeValue the invalid field value
+     * @return the error message
+     */
+    public static String invalidApiKeyScopeNotConfigured(String invalidScopeValue) {
+        return INVALID_FIELD.formatted(invalidScopeValue, "scope", "the cluster is not configured for this scope");
+    }
+
+    /**
      * Invalid namespace permission mode not managed by the cluster.
      *
      * @param invalidPermissionModeValue the invalid field value

@@ -18,17 +18,20 @@
  */
 package com.michelin.ns4kafka.property;
 
+import com.michelin.ns4kafka.model.apikey.ApiKey;
 import io.micronaut.context.annotation.ConfigurationProperties;
 import io.micronaut.context.annotation.EachProperty;
 import io.micronaut.context.annotation.Parameter;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.serde.annotation.Serdeable;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import lombok.Getter;
 import lombok.Setter;
 import org.apache.kafka.clients.admin.Admin;
+import org.jspecify.annotations.Nullable;
 
 /** Managed cluster properties. */
 @Getter
@@ -117,8 +120,30 @@ public class ManagedClusterProperties {
         private String organizationId;
         private String environmentId;
         private String clusterId;
+        private String schemaRegistryId;
+        private String ksqldbId;
+        private String flinkRegion;
         private String basicAuthUsername;
         private String basicAuthPassword;
+
+        /**
+         * Get the id of the Confluent resource an API key of the given scope gives access to.
+         *
+         * @param scope The API key scope
+         * @return The Confluent resource id, or null if it is not configured
+         */
+        public @Nullable String getApiKeyResourceId(ApiKey.Scope scope) {
+            return switch (scope) {
+                case KAFKA_CLUSTER -> clusterId;
+                case SCHEMA_REGISTRY -> schemaRegistryId;
+                case KSQLDB -> ksqldbId;
+                case FLINK ->
+                    StringUtils.isNotEmpty(environmentId) && StringUtils.isNotEmpty(flinkRegion)
+                            ? environmentId + "." + flinkRegion
+                            : null;
+                case TABLEFLOW, CLOUD, GLOBAL -> scope.name().toLowerCase(Locale.ROOT);
+            };
+        }
     }
 
     /** Timeout properties. */

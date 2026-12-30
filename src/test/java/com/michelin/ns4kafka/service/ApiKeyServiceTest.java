@@ -22,26 +22,37 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.when;
 
-import com.michelin.ns4kafka.model.ApiKey;
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource;
+import com.michelin.ns4kafka.model.apikey.ApiKey;
+import com.michelin.ns4kafka.model.apikey.ApiKeyCreation;
+import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
 import com.michelin.ns4kafka.util.enumation.Kind;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Date;
+import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 @ExtendWith(MockitoExtension.class)
 class ApiKeyServiceTest {
     @Mock
     ConfluentCloudClient confluentCloudClient;
+
+    @Mock
+    List<ManagedClusterProperties> managedClusterProperties;
 
     @InjectMocks
     ApiKeyService apiKeyService;
@@ -87,11 +98,12 @@ class ApiKeyServiceTest {
                             Date.from(Instant.parse("2026-01-01T10:00:00Z")),
                             apiKey.getMetadata().getCreationTimestamp());
                     assertEquals(
-                            new ApiKey.ApiKeySpec(
-                                    "team-a-key",
-                                    "Team A key",
-                                    new ApiKey.Reference("sa-123", "ServiceAccount"),
-                                    new ApiKey.Reference("lkc-abc", "Cluster")),
+                            ApiKey.ApiKeySpec.builder()
+                                    .displayName("team-a-key")
+                                    .description("Team A key")
+                                    .owner(new ApiKey.Reference("sa-123", "ServiceAccount"))
+                                    .resource(new ApiKey.Reference("lkc-abc", "Cluster"))
+                                    .build(),
                             apiKey.getSpec());
                 })
                 .assertNext(apiKey -> {
@@ -151,6 +163,174 @@ class ApiKeyServiceTest {
         StepVerifier.create(apiKeyService
                         .findByWildcardName(namespace, "unknown*")
                         .map(apiKey -> apiKey.getMetadata().getName()))
+                .verifyComplete();
+    }
+
+    @ParameterizedTest
+    @EnumSource(ApiKey.Scope.class)
+    void shouldValidateApiKeyWhenScopeIsAllowedAndConfigured(ApiKey.Scope scope) {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .apiKeyScopes(List.of(scope))
+                        .build())
+                .build();
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setEnvironmentId("env-abc");
+        confluentCloud.setClusterId("lkc-abc");
+        confluentCloud.setSchemaRegistryId("lsrc-abc");
+        confluentCloud.setKsqldbId("lksqlc-abc");
+        confluentCloud.setFlinkRegion("aws.us-east-1");
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local");
+        cluster.setConfluentCloud(confluentCloud);
+
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
+
+        assertEquals(
+                List.of(),
+                apiKeyService.validate(
+                        namespace, ApiKeyCreation.builder().scope(scope).build()));
+    }
+
+    @Test
+    void shouldNotValidateApiKeyWhenScopeIsNotAllowedForNamespace() {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .apiKeyScopes(List.of(ApiKey.Scope.TABLEFLOW, ApiKey.Scope.CLOUD))
+                        .build())
+                .build();
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local");
+        cluster.setConfluentCloud(new ManagedClusterProperties.ConfluentCloudProperties());
+
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
+
+        assertEquals(
+                List.of("Invalid value \"Global\" for field \"scope\": value must be one of \"Tableflow, Cloud\"."),
+                apiKeyService.validate(
+                        namespace,
+                        ApiKeyCreation.builder().scope(ApiKey.Scope.GLOBAL).build()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ApiKey.Scope.class,
+            names = {"KAFKA_CLUSTER", "SCHEMA_REGISTRY", "KSQLDB", "FLINK"})
+    void shouldNotValidateApiKeyWhenScopeIsNotConfiguredForCluster(ApiKey.Scope scope) {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .apiKeyScopes(List.of(scope))
+                        .build())
+                .build();
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local");
+        cluster.setConfluentCloud(new ManagedClusterProperties.ConfluentCloudProperties());
+
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
+
+        assertEquals(
+                List.of("Invalid value \"" + scope
+                        + "\" for field \"scope\": the cluster is not configured for this scope."),
+                apiKeyService.validate(
+                        namespace, ApiKeyCreation.builder().scope(scope).build()));
+    }
+
+    @Test
+    void shouldNotValidateFlinkApiKeyWhenEnvironmentIsNotConfigured() {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .apiKeyScopes(List.of(ApiKey.Scope.FLINK))
+                        .build())
+                .build();
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setFlinkRegion("aws.us-east-1");
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local");
+        cluster.setConfluentCloud(confluentCloud);
+
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
+
+        assertEquals(
+                List.of("Invalid value \"Flink\" for field \"scope\": the cluster is not configured for this scope."),
+                apiKeyService.validate(
+                        namespace,
+                        ApiKeyCreation.builder().scope(ApiKey.Scope.FLINK).build()));
+    }
+
+    @Test
+    void shouldNotValidateApiKeyWhenClusterHasNoConfluentCloudConfiguration() {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .apiKeyScopes(List.of(ApiKey.Scope.TABLEFLOW))
+                        .build())
+                .build();
+
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(new ManagedClusterProperties("local")));
+
+        assertEquals(
+                List.of("Invalid value \"Tableflow\" for field \"scope\": "
+                        + "the cluster is not configured for this scope."),
+                apiKeyService.validate(
+                        namespace,
+                        ApiKeyCreation.builder().scope(ApiKey.Scope.TABLEFLOW).build()));
+    }
+
+    @Test
+    void shouldCreateApiKeyOwnedByNamespaceKafkaUser() {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
+                .build();
+        ApiKeyCreation request =
+                ApiKeyCreation.builder().displayName("team-a-key").build();
+
+        when(confluentCloudClient.createApiKey("local", "sa-123", request))
+                .thenReturn(Mono.just(ApiKeyResponse.builder()
+                        .id("ABC1")
+                        .spec(ApiKeyResponse.Spec.builder()
+                                .displayName("team-a-key")
+                                .expiresAt(LocalDate.parse("2027-01-01"))
+                                .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster"))
+                                .secret("secret")
+                                .build())
+                        .build()));
+
+        StepVerifier.create(apiKeyService.create(namespace, request))
+                .assertNext(apiKey -> {
+                    assertEquals("ABC1", apiKey.getMetadata().getName());
+                    assertEquals("team-a", apiKey.getMetadata().getNamespace());
+                    assertEquals(
+                            ApiKey.ApiKeySpec.builder()
+                                    .displayName("team-a-key")
+                                    .expiresAt(LocalDate.parse("2027-01-01"))
+                                    .owner(new ApiKey.Reference("sa-123", "ServiceAccount"))
+                                    .resource(new ApiKey.Reference("lkc-abc", "Cluster"))
+                                    .secret("secret")
+                                    .build(),
+                            apiKey.getSpec());
+                })
                 .verifyComplete();
     }
 }

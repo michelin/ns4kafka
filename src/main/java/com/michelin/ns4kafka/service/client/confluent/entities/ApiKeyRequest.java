@@ -18,19 +18,29 @@
  */
 package com.michelin.ns4kafka.service.client.confluent.entities;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.micronaut.serde.annotation.Serdeable;
+import java.time.LocalDate;
 
-/** Request to create a resource-scoped API key. */
+/** API key request. */
 @Serdeable
 public record ApiKeyRequest(Spec spec) {
+    /** API key spec. */
     @Serdeable
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Spec(
-            @JsonProperty("display_name") String displayName, String description, Owner owner, Resource resource) {}
+            @JsonProperty("display_name") String displayName,
+            String description,
+            @JsonProperty("expires_at") LocalDate expiresAt,
+            Owner owner,
+            Resource resource) {}
 
+    /** API key owner. */
     @Serdeable
     public record Owner(String id) {}
 
+    /** API key resource. */
     @Serdeable
-    public record Resource(String id, String environment) {}
+    public record Resource(String id) {}
 }
