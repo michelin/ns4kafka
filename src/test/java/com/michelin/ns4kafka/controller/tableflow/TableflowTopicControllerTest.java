@@ -431,7 +431,7 @@ class TableflowTopicControllerTest {
         when(namespaceService.findByName("test")).thenReturn(Optional.of(ns));
         when(topicService.isNamespaceOwnerOfTopic("test", "orders")).thenReturn(true);
         when(tableflowTopicService.validateConfiguration(ns, "orders"))
-                .thenReturn(List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."));
+                .thenReturn(List.of("Invalid \"orders\": cluster not configured to use Tableflow."));
         when(tableflowTopicService.validateTableflowTopic(ns, request))
                 .thenReturn(
                         List.of("Invalid value \"orders\" for field \"name\": a topic with the same name must exist."));
@@ -442,8 +442,8 @@ class TableflowTopicControllerTest {
                     List<String> validationErrors = ((ResourceValidationException) error).getValidationErrors();
                     assertEquals(3, validationErrors.size());
                     assertTrue(validationErrors.stream().anyMatch(message -> message.contains("tableFormats")));
-                    assertTrue(validationErrors.contains(
-                            "Invalid \"orders\": the cluster is not configured to use Tableflow."));
+                    assertTrue(
+                            validationErrors.contains("Invalid \"orders\": cluster not configured to use Tableflow."));
                     assertTrue(validationErrors.contains(
                             "Invalid value \"orders\" for field \"name\": a topic with the same name must exist."));
                 })

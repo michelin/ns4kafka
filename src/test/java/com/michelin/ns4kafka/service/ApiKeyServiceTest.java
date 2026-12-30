@@ -240,7 +240,7 @@ class ApiKeyServiceTest {
 
         assertEquals(
                 List.of("Invalid value \"" + scope
-                        + "\" for field \"scope\": the cluster is not configured for this scope."),
+                        + "\" for field \"scope\": cluster not configured for this API key scope."),
                 apiKeyService.validate(
                         namespace, ApiKeyCreation.builder().scope(scope).build()));
     }
@@ -265,7 +265,7 @@ class ApiKeyServiceTest {
         when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
 
         assertEquals(
-                List.of("Invalid value \"Flink\" for field \"scope\": the cluster is not configured for this scope."),
+                List.of("Invalid value \"Flink\" for field \"scope\": cluster not configured for this API key scope."),
                 apiKeyService.validate(
                         namespace,
                         ApiKeyCreation.builder().scope(ApiKey.Scope.FLINK).build()));
@@ -287,7 +287,7 @@ class ApiKeyServiceTest {
 
         assertEquals(
                 List.of("Invalid value \"Tableflow\" for field \"scope\": "
-                        + "the cluster is not configured for this scope."),
+                        + "cluster not configured for this API key scope."),
                 apiKeyService.validate(
                         namespace,
                         ApiKeyCreation.builder().scope(ApiKey.Scope.TABLEFLOW).build()));
