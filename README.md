@@ -420,8 +420,9 @@ The configuration will depend on the authentication method selected for your bro
 
 #### Confluent Cloud
 
-The following properties are only available for Confluent Cloud cluster providers. They are required for the synchronization of:
+The following properties are only available for Confluent Cloud cluster providers. They are required for managing:
 
+- [API Keys](https://docs.confluent.io/cloud/current/security/authenticate/workload-identities/service-accounts/api-keys/overview.html)
 - [Role Bindings](https://docs.confluent.io/platform/current/security/authorization/rbac/overview.html)
 - [Tableflow](https://docs.confluent.io/cloud/current/topics/tableflow/overview.html)
 
@@ -434,6 +435,9 @@ ns4kafka:
         organization-id: "xxx"
         environment-id: "env-xxx"
         cluster-id: "lkc-xxx"
+        schema-registry-id: "lsrc-xxx"
+        ksqldb-id: "lksqlc-xxx"
+        flink-region: "aws.us-east-1"
         basic-auth-username: "api-key"
         basic-auth-password: "api-secret"
 ```
@@ -443,15 +447,18 @@ ns4kafka:
 | confluent-cloud.organization-id     | string  | No       | Confluent Cloud organization ID.                                                                   |
 | confluent-cloud.environment-id      | string  | No       | Confluent Cloud environment ID.                                                                    |
 | confluent-cloud.cluster-id          | string  | No       | Confluent Cloud cluster ID.                                                                        |
+| confluent-cloud.schema-registry-id  | string  | No       | Confluent Cloud Schema Registry ID. Used to create API keys.                                       |
+| confluent-cloud.ksqldb-id           | string  | No       | Confluent Cloud ksqlDB cluster ID. Used to create API keys.                                        |
+| confluent-cloud.flink-region        | string  | No       | Confluent Cloud Flink region, as `<cloud>.<region>`. Used to create API keys.                      |
 | confluent-cloud.basic-auth-username | string  | No       | Confluent Cloud API key.                                                                           |
 | confluent-cloud.basic-auth-password | string  | No       | Confluent Cloud API secret.                                                                        |
 
-The API key scope depends on the synchronized resources:
+The API key scope depends on the managed resources:
 
-- Role bindings require a Cloud resource management API key.
+- API keys and role bindings require a Cloud resource management API key.
 - Tableflow requires a Tableflow API key.
 
-A global API key can be used for both. See [API key resource scopes](https://docs.confluent.io/cloud/current/security/authenticate/workload-identities/service-accounts/api-keys/overview.html#resource-scopes).
+A global API key can be used for all of them. See [API key resource scopes](https://docs.confluent.io/cloud/current/security/authenticate/workload-identities/service-accounts/api-keys/overview.html#resource-scopes).
 
 ### Audit Log
 

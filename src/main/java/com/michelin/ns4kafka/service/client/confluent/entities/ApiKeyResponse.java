@@ -21,6 +21,7 @@ package com.michelin.ns4kafka.service.client.confluent.entities;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.micronaut.serde.annotation.Serdeable;
 import java.time.Instant;
+import java.time.LocalDate;
 import lombok.Builder;
 
 /** API key response. */
@@ -36,7 +37,12 @@ public record ApiKeyResponse(String id, Metadata metadata, Spec spec) {
     @Builder
     @Serdeable
     public record Spec(
-            @JsonProperty("display_name") String displayName, String description, Owner owner, Resource resource) {}
+            @JsonProperty("display_name") String displayName,
+            String description,
+            @JsonProperty("expires_at") LocalDate expiresAt,
+            Owner owner,
+            Resource resource,
+            String secret) {}
 
     /** API key owner. */
     @Builder

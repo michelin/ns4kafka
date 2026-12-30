@@ -530,7 +530,7 @@ class TableflowTopicServiceTest {
         when(managedClusterProperties.stream()).thenReturn(Stream.of(otherCluster));
 
         assertEquals(
-                List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."),
+                List.of("Invalid \"orders\": cluster not configured to use Tableflow."),
                 tableflowTopicService.validateConfiguration(ns, "orders"));
     }
 
@@ -558,7 +558,7 @@ class TableflowTopicServiceTest {
         when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
 
         assertEquals(
-                List.of("Invalid \"orders\": the cluster is not configured to use Tableflow."),
+                List.of("Invalid \"orders\": cluster not configured to use Tableflow."),
                 tableflowTopicService.validateConfiguration(ns, "orders"));
     }
 

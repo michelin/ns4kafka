@@ -248,7 +248,7 @@ class NamespaceServiceTest {
 
         assertEquals(
                 List.of("Invalid value \"RBAC\" for field \"permissionMode\": "
-                        + "the cluster is not configured to use RBAC."),
+                        + "cluster not configured to use RBAC."),
                 result);
     }
 
@@ -277,7 +277,7 @@ class NamespaceServiceTest {
 
         assertEquals(
                 List.of("Invalid value \"RBAC\" for field \"permissionMode\": "
-                        + "the cluster is not configured to use RBAC."),
+                        + "cluster not configured to use RBAC."),
                 namespaceService.validate(ns));
     }
 

@@ -18,29 +18,43 @@
  */
 package com.michelin.ns4kafka.service;
 
-import com.michelin.ns4kafka.model.ApiKey;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidApiKeyScopeNotConfigured;
+import static com.michelin.ns4kafka.util.FormatErrorUtils.invalidFieldValidationOneOf;
+
 import com.michelin.ns4kafka.model.Namespace;
 import com.michelin.ns4kafka.model.Resource;
+import com.michelin.ns4kafka.model.apikey.ApiKey;
+import com.michelin.ns4kafka.model.apikey.ApiKeyCreation;
+import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.service.client.confluent.ConfluentCloudClient;
 import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
 import com.michelin.ns4kafka.util.RegexUtils;
+import io.micronaut.core.util.StringUtils;
 import jakarta.inject.Singleton;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 /** Service to manage Confluent API keys. */
 @Singleton
 public class ApiKeyService {
     private final ConfluentCloudClient confluentCloudClient;
+    private final List<ManagedClusterProperties> managedClusterProperties;
 
     /**
      * Constructor.
      *
      * @param confluentCloudClient The Confluent Cloud client
+     * @param managedClusterProperties The managed cluster properties
      */
-    public ApiKeyService(ConfluentCloudClient confluentCloudClient) {
+    public ApiKeyService(
+            ConfluentCloudClient confluentCloudClient, List<ManagedClusterProperties> managedClusterProperties) {
         this.confluentCloudClient = confluentCloudClient;
+        this.managedClusterProperties = managedClusterProperties;
     }
 
     /**
@@ -72,6 +86,57 @@ public class ApiKeyService {
     }
 
     /**
+     * Validate an API key creation request.
+     *
+     * @param namespace The namespace
+     * @param apiKey The API key creation request
+     * @return The validation errors
+     */
+    public List<String> validate(Namespace namespace, ApiKeyCreation apiKey) {
+        List<String> validationErrors = new ArrayList<>();
+
+        if (!namespace.getSpec().getApiKeyScopes().contains(apiKey.getScope())) {
+            validationErrors.add(invalidFieldValidationOneOf(
+                    "scope",
+                    apiKey.getScope().toString(),
+                    namespace.getSpec().getApiKeyScopes().stream()
+                            .map(ApiKey.Scope::toString)
+                            .collect(Collectors.joining(", "))));
+        }
+
+        boolean configured = managedClusterProperties.stream()
+                .filter(properties ->
+                        properties.getName().equals(namespace.getMetadata().getCluster()))
+                .map(ManagedClusterProperties::getConfluentCloud)
+                .filter(Objects::nonNull)
+                .anyMatch(confluentCloud ->
+                        StringUtils.isNotEmpty(confluentCloud.getApiKeyResourceId(apiKey.getScope())));
+
+        if (!configured) {
+            validationErrors.add(
+                    invalidApiKeyScopeNotConfigured(apiKey.getScope().toString()));
+        }
+
+        return validationErrors;
+    }
+
+    /**
+     * Create an API key owned by the Kafka user of a given namespace.
+     *
+     * @param namespace The namespace
+     * @param apiKey The API key creation request
+     * @return The created API key, including its secret
+     */
+    public Mono<ApiKey> create(Namespace namespace, ApiKeyCreation apiKey) {
+        return confluentCloudClient
+                .createApiKey(
+                        namespace.getMetadata().getCluster(),
+                        namespace.getSpec().getKafkaUser(),
+                        apiKey)
+                .map(response -> buildApiKey(namespace, response));
+    }
+
+    /**
      * Build an API key resource from the given Confluent Cloud response.
      *
      * @param namespace The namespace
@@ -93,6 +158,7 @@ public class ApiKeyService {
                 .spec(ApiKey.ApiKeySpec.builder()
                         .displayName(response.spec().displayName())
                         .description(response.spec().description())
+                        .expiresAt(response.spec().expiresAt())
                         .owner(ApiKey.Reference.builder()
                                 .id(response.spec().owner().id())
                                 .kind(response.spec().owner().kind())
@@ -104,6 +170,7 @@ public class ApiKeyService {
                                                 .kind(response.spec().resource().kind())
                                                 .build()
                                         : null)
+                        .secret(response.spec().secret())
                         .build())
                 .build();
     }

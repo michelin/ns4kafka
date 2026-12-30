@@ -538,6 +538,16 @@ public class FormatErrorUtils {
     }
 
     /**
+     * Invalid API key scope not configured for the cluster.
+     *
+     * @param invalidScopeValue the invalid field value
+     * @return the error message
+     */
+    public static String invalidApiKeyScopeNotConfigured(String invalidScopeValue) {
+        return INVALID_FIELD.formatted(invalidScopeValue, "scope", "cluster not configured for this API key scope");
+    }
+
+    /**
      * Invalid namespace permission mode not managed by the cluster.
      *
      * @param invalidPermissionModeValue the invalid field value
@@ -545,7 +555,7 @@ public class FormatErrorUtils {
      */
     public static String invalidNamespacePermissionMode(String invalidPermissionModeValue) {
         return INVALID_FIELD.formatted(
-                invalidPermissionModeValue, "permissionMode", "the cluster is not configured to use RBAC");
+                invalidPermissionModeValue, "permissionMode", "cluster not configured to use RBAC");
     }
 
     /**
@@ -675,7 +685,7 @@ public class FormatErrorUtils {
      * @return The error message
      */
     public static String invalidTableflowClusterConfiguration(String topic) {
-        return INVALID_RESOURCE.formatted(topic, "the cluster is not configured to use Tableflow");
+        return INVALID_RESOURCE.formatted(topic, "cluster not configured to use Tableflow");
     }
 
     /**

@@ -19,8 +19,10 @@
 package com.michelin.ns4kafka.service.client.confluent;
 
 import com.michelin.ns4kafka.model.TableflowTopic;
+import com.michelin.ns4kafka.model.apikey.ApiKeyCreation;
 import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyListResponse;
+import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyRequest;
 import com.michelin.ns4kafka.service.client.confluent.entities.ApiKeyResponse;
 import com.michelin.ns4kafka.service.client.confluent.entities.ConfluentCloudErrorResponse;
 import com.michelin.ns4kafka.service.client.confluent.entities.RoleBinding;
@@ -253,6 +255,32 @@ public class ConfluentCloudClient {
                         || apiKey.spec().resource().id() == null
                         || !apiKey.spec().resource().id().contains(KAFKA_CLUSTER_ID_PREFIX)
                         || apiKey.spec().resource().id().equals(config.getClusterId()));
+    }
+
+    /**
+     * Create an API key. Not retried on timeout, as the secret of an API key created by a lost response cannot be
+     * retrieved.
+     *
+     * @param kafkaCluster The Kafka cluster
+     * @param ownerId The owner id
+     * @param apiKey The API key to create
+     * @return The created API key, including its secret
+     */
+    public Mono<ApiKeyResponse> createApiKey(String kafkaCluster, String ownerId, ApiKeyCreation apiKey) {
+        ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
+        ApiKeyRequest body = new ApiKeyRequest(new ApiKeyRequest.Spec(
+                apiKey.getDisplayName(),
+                apiKey.getDescription(),
+                apiKey.getExpiresAt(),
+                new ApiKeyRequest.Owner(ownerId),
+                new ApiKeyRequest.Resource(config.getApiKeyResourceId(apiKey.getScope()))));
+
+        HttpRequest<?> request = HttpRequest.POST(
+                        URI.create(StringUtils.prependUri(CONFLUENT_CLOUD_API_URL, "/iam/v2/api-keys")), body)
+                .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
+
+        return Mono.from(httpClient.retrieve(
+                request, Argument.of(ApiKeyResponse.class), Argument.of(ConfluentCloudErrorResponse.class)));
     }
 
     /**

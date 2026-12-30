@@ -18,19 +18,30 @@
  */
 package com.michelin.ns4kafka.controller;
 
+import static com.michelin.ns4kafka.util.enumation.Kind.API_KEY;
+import static io.micronaut.core.util.StringUtils.EMPTY_STRING;
+
 import com.michelin.ns4kafka.controller.generic.NamespacedResourceController;
-import com.michelin.ns4kafka.model.ApiKey;
 import com.michelin.ns4kafka.model.AuditLog;
+import com.michelin.ns4kafka.model.Namespace;
+import com.michelin.ns4kafka.model.apikey.ApiKey;
+import com.michelin.ns4kafka.model.apikey.ApiKeyCreation;
 import com.michelin.ns4kafka.service.ApiKeyService;
 import com.michelin.ns4kafka.service.NamespaceService;
+import com.michelin.ns4kafka.util.enumation.ApplyStatus;
+import com.michelin.ns4kafka.util.exception.ResourceValidationException;
 import io.micronaut.context.event.ApplicationEventPublisher;
+import io.micronaut.http.HttpResponse;
+import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Get;
+import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.QueryValue;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.utils.SecurityService;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import java.util.List;
 import reactor.core.publisher.Mono;
 
@@ -68,5 +79,33 @@ public class ApiKeyController extends NamespacedResourceController {
     @Get
     public Mono<List<ApiKey>> list(String namespace, @QueryValue(defaultValue = "*") String name) {
         return apiKeyService.findByWildcardName(getNamespace(namespace), name).collectList();
+    }
+
+    /**
+     * Create an API key owned by the Kafka user of the namespace.
+     *
+     * @param namespace The namespace
+     * @param apiKey The API key creation request
+     * @return The created API key, including its secret
+     */
+    @Post
+    public Mono<HttpResponse<ApiKey>> create(String namespace, @Valid @Body ApiKeyCreation apiKey) {
+        Namespace ns = getNamespace(namespace);
+
+        List<String> validationErrors = apiKeyService.validate(ns, apiKey);
+        if (!validationErrors.isEmpty()) {
+            return Mono.error(new ResourceValidationException(API_KEY, apiKey.getDisplayName(), validationErrors));
+        }
+
+        return apiKeyService.create(ns, apiKey).map(createdApiKey -> {
+            sendEventLog(
+                    createdApiKey,
+                    ApplyStatus.CREATED,
+                    null,
+                    createdApiKey.getSpec().toBuilder().secret(null).build(),
+                    EMPTY_STRING);
+
+            return formatHttpResponse(createdApiKey, ApplyStatus.CREATED);
+        });
     }
 }

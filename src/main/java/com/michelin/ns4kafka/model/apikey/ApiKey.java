@@ -16,13 +16,16 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package com.michelin.ns4kafka.model;
+package com.michelin.ns4kafka.model.apikey;
 
 import static com.michelin.ns4kafka.util.enumation.Kind.API_KEY;
 
+import com.fasterxml.jackson.annotation.JsonValue;
+import com.michelin.ns4kafka.model.Resource;
 import io.micronaut.serde.annotation.Serdeable;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import java.time.LocalDate;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -50,15 +53,17 @@ public class ApiKey extends Resource {
 
     /** API key spec. */
     @Data
-    @Builder
     @Serdeable
     @NoArgsConstructor
     @AllArgsConstructor
+    @Builder(toBuilder = true)
     public static class ApiKeySpec {
         private String displayName;
         private String description;
+        private LocalDate expiresAt;
         private Reference owner;
         private Reference resource;
+        private String secret;
     }
 
     /** Confluent resource reference. */
@@ -70,5 +75,31 @@ public class ApiKey extends Resource {
     public static class Reference {
         private String id;
         private String kind;
+    }
+
+    /** Scope of the resources an API key gives access to. */
+    @Serdeable
+    @AllArgsConstructor
+    public enum Scope {
+        KAFKA_CLUSTER("KafkaCluster"),
+        SCHEMA_REGISTRY("SchemaRegistry"),
+        KSQLDB("KsqlDB"),
+        FLINK("Flink"),
+        TABLEFLOW("Tableflow"),
+        CLOUD("Cloud"),
+        GLOBAL("Global");
+
+        private final String value;
+
+        /**
+         * Convert the Scope to its string representation.
+         *
+         * @return The string representation of the Scope
+         */
+        @JsonValue
+        @Override
+        public String toString() {
+            return value;
+        }
     }
 }
