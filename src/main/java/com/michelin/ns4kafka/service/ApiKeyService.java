@@ -81,11 +81,12 @@ public class ApiKeyService {
                         namespace.getSpec().getKafkaUser())
                 // The id of a Flink region can be returned without its environment,
                 // so also compare using environment + "." + resource id
-                .filter(response ->
-                        managedResourceIds.contains(response.spec().resource().id())
+                .filter(response -> response.spec().resource() != null
+                        && (managedResourceIds.contains(
+                                        response.spec().resource().id())
                                 || managedResourceIds.contains(
                                         response.spec().resource().environment() + "."
-                                                + response.spec().resource().id()))
+                                                + response.spec().resource().id())))
                 .map(response -> buildApiKey(namespace, response));
     }
 
