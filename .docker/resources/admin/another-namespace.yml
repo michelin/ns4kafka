@@ -60,22 +60,22 @@ metadata:
 spec:
   role:
     resourceTypes:
-    - "schemas"
-    - "schemas/config"
-    - "topics"
-    - "topics/import"
-    - "topics/delete-records"
-    - "connectors"
-    - "connectors/import"
-    - "connectors/change-state"
-    - "connectors/offsets"
+    - "acls"
     - "connect-clusters"
     - "connect-clusters/vaults"
-    - "acls"
+    - "connectors"
+    - "connectors/change-state"
+    - "connectors/import"
+    - "connectors/offsets"
     - "consumer-groups"
-    - "consumer-groups/reset"
     - "consumer-groups/external"
+    - "consumer-groups/reset"
+    - "schemas"
+    - "schemas/config"
     - "streams"
+    - "topics"
+    - "topics/delete-records"
+    - "topics/import"
     verbs:
     - "GET"
     - "POST"
@@ -93,7 +93,7 @@ metadata:
 spec:
   role:
     resourceTypes:
-    - "quota"
+    - "resource-quotas"
     verbs:
     - "GET"
   subject:

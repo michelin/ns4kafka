@@ -36,8 +36,10 @@ import com.michelin.ns4kafka.util.exception.ResourceValidationException;
 import io.micronaut.core.type.Argument;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.http.HttpRequest;
+import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.HttpClient;
 import io.micronaut.http.client.annotation.Client;
+import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.http.client.exceptions.ReadTimeoutException;
 import io.micronaut.retry.annotation.Retryable;
 import jakarta.inject.Singleton;
@@ -60,7 +62,6 @@ public class ConfluentCloudClient {
     private static final String TABLEFLOW_TOPICS_PATH = "tableflow/v1/tableflow-topics";
     private static final String PAGE_SIZE_PARAM = "page_size=";
     private static final String PAGE_TOKEN_PARAM = "page_token=";
-    private static final String KAFKA_CLUSTER_ID_PREFIX = "lkc";
     private static final int PAGE_SIZE = 100;
     private static final int ROLE_BINDINGS_PAGE_SIZE = 1000;
 
@@ -228,7 +229,7 @@ public class ConfluentCloudClient {
     }
 
     /**
-     * List all the API keys of an owner, except those of other Kafka clusters, following the pagination.
+     * List all the API keys of an owner, following the pagination.
      *
      * @param kafkaCluster The Kafka cluster
      * @param ownerId The owner id
@@ -249,12 +250,7 @@ public class ConfluentCloudClient {
                             : null;
                     return pageToken != null ? listApiKeys(config, ownerId, pageToken) : Mono.empty();
                 })
-                .flatMapIterable(response -> response.data() != null ? response.data() : List.of())
-                .filter(apiKey -> apiKey.spec() == null
-                        || apiKey.spec().resource() == null
-                        || apiKey.spec().resource().id() == null
-                        || !apiKey.spec().resource().id().contains(KAFKA_CLUSTER_ID_PREFIX)
-                        || apiKey.spec().resource().id().equals(config.getClusterId()));
+                .flatMapIterable(response -> response.data() != null ? response.data() : List.of());
     }
 
     /**
@@ -281,6 +277,32 @@ public class ConfluentCloudClient {
 
         return Mono.from(httpClient.retrieve(
                 request, Argument.of(ApiKeyResponse.class), Argument.of(ConfluentCloudErrorResponse.class)));
+    }
+
+    /**
+     * Delete an API key.
+     *
+     * @param kafkaCluster The Kafka cluster
+     * @param apiKeyId The API key id to delete
+     * @return Completion of the Confluent Cloud delete request
+     */
+    @Retryable(
+            delay = "${ns4kafka.retry.delay}",
+            attempts = "${ns4kafka.retry.attempt}",
+            multiplier = "${ns4kafka.retry.multiplier}",
+            includes = ReadTimeoutException.class)
+    public Mono<Void> deleteApiKey(String kafkaCluster, String apiKeyId) {
+        ManagedClusterProperties.ConfluentCloudProperties config = getConfluentCloud(kafkaCluster);
+
+        HttpRequest<?> request = HttpRequest.DELETE(
+                        URI.create(StringUtils.prependUri(CONFLUENT_CLOUD_API_URL, "/iam/v2/api-keys/" + apiKeyId)))
+                .basicAuth(config.getBasicAuthUsername(), config.getBasicAuthPassword());
+
+        return Mono.from(httpClient.retrieve(request, Argument.VOID, Argument.of(ConfluentCloudErrorResponse.class)))
+                // The API key may already be deleted, e.g. by a previous attempt that timed out
+                .onErrorResume(
+                        HttpClientResponseException.class,
+                        ex -> ex.getStatus().equals(HttpStatus.NOT_FOUND) ? Mono.empty() : Mono.error(ex));
     }
 
     /**

@@ -19,7 +19,7 @@
 package com.michelin.ns4kafka.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.michelin.ns4kafka.model.Namespace;
@@ -76,17 +76,17 @@ class ApiKeyServiceTest {
                         .displayName("team-a-key")
                         .description("Team A key")
                         .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
-                        .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster"))
+                        .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster", null))
                         .build())
                 .build();
-        ApiKeyResponse keyWithoutResource = ApiKeyResponse.builder()
-                .id("ABC2")
-                .spec(ApiKeyResponse.Spec.builder()
-                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
-                        .build())
-                .build();
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setClusterId("lkc-abc");
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local");
+        cluster.setConfluentCloud(confluentCloud);
 
-        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(kafkaKey, keyWithoutResource));
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
+        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(kafkaKey));
 
         StepVerifier.create(apiKeyService.findAllForNamespace(namespace))
                 .assertNext(apiKey -> {
@@ -106,11 +106,6 @@ class ApiKeyServiceTest {
                                     .build(),
                             apiKey.getSpec());
                 })
-                .assertNext(apiKey -> {
-                    assertEquals("ABC2", apiKey.getMetadata().getName());
-                    assertNull(apiKey.getMetadata().getCreationTimestamp());
-                    assertNull(apiKey.getSpec().getResource());
-                })
                 .verifyComplete();
     }
 
@@ -124,26 +119,37 @@ class ApiKeyServiceTest {
                 .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
                 .build();
 
-        ApiKeyResponse key1 = ApiKeyResponse.builder()
+        ApiKeyResponse response = ApiKeyResponse.builder()
                 .id("ABC1")
                 .spec(ApiKeyResponse.Spec.builder()
                         .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                        .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster", null))
                         .build())
                 .build();
-        ApiKeyResponse key2 = ApiKeyResponse.builder()
+        ApiKeyResponse responseWithSamePrefix = ApiKeyResponse.builder()
                 .id("ABC2")
                 .spec(ApiKeyResponse.Spec.builder()
                         .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                        .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster", null))
                         .build())
                 .build();
-        ApiKeyResponse key3 = ApiKeyResponse.builder()
+        ApiKeyResponse responseWithOtherPrefix = ApiKeyResponse.builder()
                 .id("XYZ1")
                 .spec(ApiKeyResponse.Spec.builder()
                         .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                        .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster", null))
                         .build())
                 .build();
 
-        when(confluentCloudClient.listApiKeys("local", "sa-123")).thenReturn(Flux.just(key1, key2, key3));
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setClusterId("lkc-abc");
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local");
+        cluster.setConfluentCloud(confluentCloud);
+
+        when(managedClusterProperties.stream()).thenAnswer(_ -> Stream.of(cluster));
+        when(confluentCloudClient.listApiKeys("local", "sa-123"))
+                .thenReturn(Flux.just(response, responseWithSamePrefix, responseWithOtherPrefix));
 
         StepVerifier.create(apiKeyService
                         .findByWildcardName(namespace, "*")
@@ -163,6 +169,103 @@ class ApiKeyServiceTest {
         StepVerifier.create(apiKeyService
                         .findByWildcardName(namespace, "unknown*")
                         .map(apiKey -> apiKey.getMetadata().getName()))
+                .verifyComplete();
+    }
+
+    @ParameterizedTest
+    @EnumSource(ApiKey.Scope.class)
+    void shouldListOnlyApiKeysOfNamespaceScopes(ApiKey.Scope scope) {
+        Namespace namespace = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder()
+                        .kafkaUser("sa-123")
+                        .apiKeyScopes(List.of(scope))
+                        .build())
+                .build();
+        ManagedClusterProperties.ConfluentCloudProperties confluentCloud =
+                new ManagedClusterProperties.ConfluentCloudProperties();
+        confluentCloud.setEnvironmentId("env-abc");
+        confluentCloud.setClusterId("lkc-abc");
+        confluentCloud.setSchemaRegistryId("lsrc-abc");
+        confluentCloud.setKsqldbId("lksqlc-abc");
+        confluentCloud.setFlinkRegion("aws.us-east-1");
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local");
+        cluster.setConfluentCloud(confluentCloud);
+
+        when(managedClusterProperties.stream()).thenReturn(Stream.of(cluster));
+        when(confluentCloudClient.listApiKeys("local", "sa-123"))
+                .thenReturn(Flux.just(
+                        ApiKeyResponse.builder()
+                                .id("KAFKA_CLUSTER")
+                                .spec(ApiKeyResponse.Spec.builder()
+                                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                        .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster", "env-abc"))
+                                        .build())
+                                .build(),
+                        ApiKeyResponse.builder()
+                                .id("OTHER_KAFKA")
+                                .spec(ApiKeyResponse.Spec.builder()
+                                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                        .resource(new ApiKeyResponse.Resource("lkc-other", "Cluster", "env-abc"))
+                                        .build())
+                                .build(),
+                        ApiKeyResponse.builder()
+                                .id("SCHEMA_REGISTRY")
+                                .spec(ApiKeyResponse.Spec.builder()
+                                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                        .resource(new ApiKeyResponse.Resource("lsrc-abc", "SchemaRegistry", null))
+                                        .build())
+                                .build(),
+                        ApiKeyResponse.builder()
+                                .id("KSQLDB")
+                                .spec(ApiKeyResponse.Spec.builder()
+                                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                        .resource(new ApiKeyResponse.Resource("lksqlc-abc", "ksqlDB", null))
+                                        .build())
+                                .build(),
+                        ApiKeyResponse.builder()
+                                .id("FLINK")
+                                .spec(ApiKeyResponse.Spec.builder()
+                                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                        .resource(new ApiKeyResponse.Resource("aws.us-east-1", "Region", "env-abc"))
+                                        .build())
+                                .build(),
+                        ApiKeyResponse.builder()
+                                .id("OTHER_FLINK")
+                                .spec(ApiKeyResponse.Spec.builder()
+                                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                        .resource(new ApiKeyResponse.Resource("aws.us-east-1", "Region", "env-other"))
+                                        .build())
+                                .build(),
+                        ApiKeyResponse.builder()
+                                .id("TABLEFLOW")
+                                .spec(ApiKeyResponse.Spec.builder()
+                                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                        .resource(new ApiKeyResponse.Resource("tableflow", "Tableflow", null))
+                                        .build())
+                                .build(),
+                        ApiKeyResponse.builder()
+                                .id("CLOUD")
+                                .spec(ApiKeyResponse.Spec.builder()
+                                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                        .resource(new ApiKeyResponse.Resource("cloud", "Cloud", null))
+                                        .build())
+                                .build(),
+                        ApiKeyResponse.builder()
+                                .id("GLOBAL")
+                                .spec(ApiKeyResponse.Spec.builder()
+                                        .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
+                                        .resource(new ApiKeyResponse.Resource("global", "Global", null))
+                                        .build())
+                                .build()));
+
+        StepVerifier.create(apiKeyService
+                        .findAllForNamespace(namespace)
+                        .map(apiKey -> apiKey.getMetadata().getName()))
+                .expectNext(scope.name())
                 .verifyComplete();
     }
 
@@ -312,7 +415,7 @@ class ApiKeyServiceTest {
                                 .displayName("team-a-key")
                                 .expiresAt(LocalDate.parse("2027-01-01"))
                                 .owner(new ApiKeyResponse.Owner("sa-123", "ServiceAccount"))
-                                .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster"))
+                                .resource(new ApiKeyResponse.Resource("lkc-abc", "Cluster", null))
                                 .secret("secret")
                                 .build())
                         .build()));
@@ -332,5 +435,21 @@ class ApiKeyServiceTest {
                             apiKey.getSpec());
                 })
                 .verifyComplete();
+    }
+
+    @Test
+    void shouldDeleteApiKey() {
+        ApiKey apiKey = ApiKey.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("ABC1")
+                        .cluster("local")
+                        .build())
+                .build();
+
+        when(confluentCloudClient.deleteApiKey("local", "ABC1")).thenReturn(Mono.empty());
+
+        StepVerifier.create(apiKeyService.delete(apiKey)).verifyComplete();
+
+        verify(confluentCloudClient).deleteApiKey("local", "ABC1");
     }
 }

@@ -34,6 +34,7 @@ import io.micronaut.context.event.ApplicationEventPublisher;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
+import io.micronaut.http.annotation.Delete;
 import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.QueryValue;
@@ -42,7 +43,9 @@ import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.security.utils.SecurityService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import java.util.List;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /** Controller to manage Confluent API keys. */
@@ -107,5 +110,39 @@ public class ApiKeyController extends NamespacedResourceController {
 
             return formatHttpResponse(createdApiKey, ApplyStatus.CREATED);
         });
+    }
+
+    /**
+     * Delete the API keys owned by the Kafka user of the namespace, filtered by name parameter.
+     *
+     * @param namespace The namespace
+     * @param name The name parameter, matching the API key id
+     * @param dryrun Is dry run mode or not?
+     * @return The deleted API keys
+     */
+    @Delete
+    public Mono<HttpResponse<List<ApiKey>>> delete(
+            String namespace,
+            @QueryValue @NotBlank(message = "The API key name parameter is required for deletion.") String name,
+            @QueryValue(defaultValue = "false") boolean dryrun) {
+        return apiKeyService
+                .findByWildcardName(getNamespace(namespace), name)
+                .collectList()
+                .flatMap(apiKeys -> {
+                    if (apiKeys.isEmpty()) {
+                        return Mono.just(HttpResponse.notFound());
+                    }
+
+                    if (dryrun) {
+                        return Mono.just(HttpResponse.ok(apiKeys));
+                    }
+
+                    return Flux.fromIterable(apiKeys)
+                            .concatMap(apiKey -> apiKeyService
+                                    .delete(apiKey)
+                                    .doOnSuccess(_ -> sendEventLog(
+                                            apiKey, ApplyStatus.DELETED, apiKey.getSpec(), null, EMPTY_STRING)))
+                            .then(Mono.just(HttpResponse.ok(apiKeys)));
+                });
     }
 }

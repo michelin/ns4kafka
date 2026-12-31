@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -64,10 +65,28 @@ public class ApiKeyService {
      * @return A list of API keys
      */
     public Flux<ApiKey> findAllForNamespace(Namespace namespace) {
+        Set<String> managedResourceIds = managedClusterProperties.stream()
+                .filter(properties ->
+                        properties.getName().equals(namespace.getMetadata().getCluster()))
+                .map(ManagedClusterProperties::getConfluentCloud)
+                .filter(Objects::nonNull)
+                .flatMap(confluentCloud ->
+                        namespace.getSpec().getApiKeyScopes().stream().map(confluentCloud::getApiKeyResourceId))
+                .filter(StringUtils::isNotEmpty)
+                .collect(Collectors.toSet());
+
         return confluentCloudClient
                 .listApiKeys(
                         namespace.getMetadata().getCluster(),
                         namespace.getSpec().getKafkaUser())
+                // The id of a Flink region can be returned without its environment,
+                // so also compare using environment + "." + resource id
+                .filter(response -> response.spec().resource() != null
+                        && (managedResourceIds.contains(
+                                        response.spec().resource().id())
+                                || managedResourceIds.contains(
+                                        response.spec().resource().environment() + "."
+                                                + response.spec().resource().id())))
                 .map(response -> buildApiKey(namespace, response));
     }
 
@@ -134,6 +153,17 @@ public class ApiKeyService {
                         namespace.getSpec().getKafkaUser(),
                         apiKey)
                 .map(response -> buildApiKey(namespace, response));
+    }
+
+    /**
+     * Delete an API key.
+     *
+     * @param apiKey The API key to delete
+     * @return Completion of the deletion
+     */
+    public Mono<Void> delete(ApiKey apiKey) {
+        return confluentCloudClient.deleteApiKey(
+                apiKey.getMetadata().getCluster(), apiKey.getMetadata().getName());
     }
 
     /**

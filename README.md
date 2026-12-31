@@ -447,9 +447,9 @@ ns4kafka:
 | confluent-cloud.organization-id     | string  | No       | Confluent Cloud organization ID.                                                                   |
 | confluent-cloud.environment-id      | string  | No       | Confluent Cloud environment ID.                                                                    |
 | confluent-cloud.cluster-id          | string  | No       | Confluent Cloud cluster ID.                                                                        |
-| confluent-cloud.schema-registry-id  | string  | No       | Confluent Cloud Schema Registry ID. Used to create API keys.                                       |
-| confluent-cloud.ksqldb-id           | string  | No       | Confluent Cloud ksqlDB cluster ID. Used to create API keys.                                        |
-| confluent-cloud.flink-region        | string  | No       | Confluent Cloud Flink region, as `<cloud>.<region>`. Used to create API keys.                      |
+| confluent-cloud.schema-registry-id  | string  | No       | Confluent Cloud Schema Registry ID.                                                                |
+| confluent-cloud.ksqldb-id           | string  | No       | Confluent Cloud ksqlDB cluster ID.                                                                 |
+| confluent-cloud.flink-region        | string  | No       | Confluent Cloud Flink region, as `<cloud>.<region>`.                                               |
 | confluent-cloud.basic-auth-username | string  | No       | Confluent Cloud API key.                                                                           |
 | confluent-cloud.basic-auth-password | string  | No       | Confluent Cloud API secret.                                                                        |
 
