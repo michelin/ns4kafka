@@ -55,7 +55,6 @@ import reactor.core.publisher.Mono;
 @ExecuteOn(TaskExecutors.IO)
 public class ApiKeyController extends NamespacedResourceController {
     private static final String NOT_GENERATED_PLACEHOLDER = "not generated yet";
-
     private final ApiKeyService apiKeyService;
 
     /**
