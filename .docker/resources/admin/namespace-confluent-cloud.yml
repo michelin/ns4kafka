@@ -61,6 +61,16 @@ spec:
           validation-type: "NonEmptyString"
         schema.keyfield:
           validation-type: "NonEmptyString"
+  tableflowTopicValidator:
+    validationConstraints:
+      tableFormats:
+        validation-type: "ValidList"
+        validStrings:
+        - "ICEBERG"
+      storage.kind:
+        validation-type: "ValidString"
+        validStrings:
+        - "Managed"
 ---
 apiVersion: "v1"
 kind: "RoleBinding"
