@@ -24,6 +24,7 @@ import static io.micronaut.core.util.StringUtils.EMPTY_STRING;
 import com.michelin.ns4kafka.controller.generic.NamespacedResourceController;
 import com.michelin.ns4kafka.model.AuditLog;
 import com.michelin.ns4kafka.model.Namespace;
+import com.michelin.ns4kafka.model.Resource;
 import com.michelin.ns4kafka.model.apikey.ApiKey;
 import com.michelin.ns4kafka.model.apikey.ApiKeyCreation;
 import com.michelin.ns4kafka.service.ApiKeyService;
@@ -53,6 +54,7 @@ import reactor.core.publisher.Mono;
 @Controller(value = "/api/namespaces/{namespace}/api-keys")
 @ExecuteOn(TaskExecutors.IO)
 public class ApiKeyController extends NamespacedResourceController {
+    private static final String NOT_GENERATED_PLACEHOLDER = "not generated yet";
     private final ApiKeyService apiKeyService;
 
     /**
@@ -89,15 +91,42 @@ public class ApiKeyController extends NamespacedResourceController {
      *
      * @param namespace The namespace
      * @param apiKey The API key creation request
-     * @return The created API key, including its secret
+     * @param dryrun Is dry run mode or not?
+     * @return The created API key
      */
     @Post
-    public Mono<HttpResponse<ApiKey>> create(String namespace, @Valid @Body ApiKeyCreation apiKey) {
+    public Mono<HttpResponse<ApiKey>> create(
+            String namespace, @Valid @Body ApiKeyCreation apiKey, @QueryValue(defaultValue = "false") boolean dryrun) {
         Namespace ns = getNamespace(namespace);
 
         List<String> validationErrors = apiKeyService.validate(ns, apiKey);
         if (!validationErrors.isEmpty()) {
             return Mono.error(new ResourceValidationException(API_KEY, apiKey.getDisplayName(), validationErrors));
+        }
+
+        if (dryrun) {
+            ApiKey dryRunApiKey = ApiKey.builder()
+                    .metadata(Resource.Metadata.builder()
+                            .name(NOT_GENERATED_PLACEHOLDER)
+                            .namespace(ns.getMetadata().getName())
+                            .cluster(ns.getMetadata().getCluster())
+                            .build())
+                    .spec(ApiKey.ApiKeySpec.builder()
+                            .displayName(apiKey.getDisplayName())
+                            .description(apiKey.getDescription())
+                            .expiresAt(apiKey.getExpiresAt())
+                            .owner(ApiKey.Reference.builder()
+                                    .id(ns.getSpec().getKafkaUser())
+                                    .build())
+                            .resource(apiKeyService
+                                    .findResourceId(ns, apiKey.getScope())
+                                    .map(id -> ApiKey.Reference.builder().id(id).build())
+                                    .orElse(null))
+                            .secret(NOT_GENERATED_PLACEHOLDER)
+                            .build())
+                    .build();
+
+            return Mono.just(formatHttpResponse(dryRunApiKey, ApplyStatus.CREATED));
         }
 
         return apiKeyService.create(ns, apiKey).map(createdApiKey -> {
