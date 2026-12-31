@@ -41,6 +41,7 @@ import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.security.utils.SecurityService;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -116,7 +117,7 @@ class ApiKeyControllerTest {
         when(apiKeyService.create(ns, request)).thenReturn(Mono.just(apiKey));
         when(securityService.username()).thenReturn(Optional.of("test-user"));
 
-        StepVerifier.create(apiKeyController.create("team-a", request))
+        StepVerifier.create(apiKeyController.create("team-a", request, false))
                 .assertNext(response -> {
                     assertEquals("created", response.header("X-Ns4kafka-Result"));
                     assertNotNull(response.body());
@@ -130,6 +131,52 @@ class ApiKeyControllerTest {
                                 .displayName("team-a-key")
                                 .build()
                                 .equals(auditLog.getAfter())));
+    }
+
+    @Test
+    void shouldNotCreateApiKeyInDryRunMode() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(Namespace.NamespaceSpec.builder().kafkaUser("sa-123").build())
+                .build();
+        ApiKeyCreation request = ApiKeyCreation.builder()
+                .displayName("team-a-key")
+                .description("Team A key")
+                .expiresAt(LocalDate.parse("2027-01-01"))
+                .scope(ApiKey.Scope.SCHEMA_REGISTRY)
+                .build();
+        ApiKey expected = ApiKey.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("not generated yet")
+                        .namespace("team-a")
+                        .cluster("local")
+                        .build())
+                .spec(ApiKey.ApiKeySpec.builder()
+                        .displayName("team-a-key")
+                        .description("Team A key")
+                        .expiresAt(LocalDate.parse("2027-01-01"))
+                        .owner(new ApiKey.Reference("sa-123", null))
+                        .resource(new ApiKey.Reference("lsrc-abc", null))
+                        .secret("not generated yet")
+                        .build())
+                .build();
+
+        when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
+        when(apiKeyService.validate(ns, request)).thenReturn(List.of());
+        when(apiKeyService.findResourceId(ns, ApiKey.Scope.SCHEMA_REGISTRY)).thenReturn(Optional.of("lsrc-abc"));
+
+        StepVerifier.create(apiKeyController.create("team-a", request, true))
+                .assertNext(response -> {
+                    assertEquals("created", response.header("X-Ns4kafka-Result"));
+                    assertEquals(expected, response.body());
+                })
+                .verifyComplete();
+
+        verify(apiKeyService, never()).create(any(), any());
+        verify(applicationEventPublisher, never()).publishEvent(any());
     }
 
     @Test
@@ -148,7 +195,7 @@ class ApiKeyControllerTest {
         when(namespaceService.findByName("team-a")).thenReturn(Optional.of(ns));
         when(apiKeyService.validate(ns, request)).thenReturn(List.of("Invalid scope"));
 
-        StepVerifier.create(apiKeyController.create("team-a", request))
+        StepVerifier.create(apiKeyController.create("team-a", request, true))
                 .expectErrorSatisfies(error -> assertEquals(
                         List.of("Invalid scope"),
                         assertInstanceOf(ResourceValidationException.class, error)

@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import reactor.core.publisher.Flux;
@@ -123,15 +124,7 @@ public class ApiKeyService {
                             .collect(Collectors.joining(", "))));
         }
 
-        boolean configured = managedClusterProperties.stream()
-                .filter(properties ->
-                        properties.getName().equals(namespace.getMetadata().getCluster()))
-                .map(ManagedClusterProperties::getConfluentCloud)
-                .filter(Objects::nonNull)
-                .anyMatch(confluentCloud ->
-                        StringUtils.isNotEmpty(confluentCloud.getApiKeyResourceId(apiKey.getScope())));
-
-        if (!configured) {
+        if (findResourceId(namespace, apiKey.getScope()).isEmpty()) {
             validationErrors.add(
                     invalidApiKeyScopeNotConfigured(apiKey.getScope().toString()));
         }
@@ -164,6 +157,24 @@ public class ApiKeyService {
     public Mono<Void> delete(ApiKey apiKey) {
         return confluentCloudClient.deleteApiKey(
                 apiKey.getMetadata().getCluster(), apiKey.getMetadata().getName());
+    }
+
+    /**
+     * Find the id of the Confluent Cloud resource targeted by a scope on the cluster of a given namespace.
+     *
+     * @param namespace The namespace
+     * @param scope The API key scope
+     * @return The resource id, or empty if the scope is not configured for the cluster
+     */
+    public Optional<String> findResourceId(Namespace namespace, ApiKey.Scope scope) {
+        return managedClusterProperties.stream()
+                .filter(properties ->
+                        properties.getName().equals(namespace.getMetadata().getCluster()))
+                .map(ManagedClusterProperties::getConfluentCloud)
+                .filter(Objects::nonNull)
+                .map(confluentCloud -> confluentCloud.getApiKeyResourceId(scope))
+                .filter(StringUtils::isNotEmpty)
+                .findFirst();
     }
 
     /**
