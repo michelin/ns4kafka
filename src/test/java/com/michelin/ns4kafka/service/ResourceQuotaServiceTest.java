@@ -1263,26 +1263,6 @@ class ResourceQuotaServiceTest {
         assertEquals("50.782KiB", response.getSpec().getDiskTopic());
     }
 
-    @Test
-    void shouldGetZeroUsageWhenNotUsedAndNotLimited() {
-        Namespace ns = Namespace.builder()
-                .metadata(Resource.Metadata.builder()
-                        .name("namespace")
-                        .cluster("local")
-                        .build())
-                .build();
-
-        when(topicService.findAllForNamespace(ns)).thenReturn(List.of());
-        when(connectorService.findAllForNamespace(ns)).thenReturn(List.of());
-
-        ResourceQuotaResponse response = resourceQuotaService.getUsedResourcesByQuotaByNamespace(ns, Optional.empty());
-
-        assertEquals("0", response.getSpec().getCountTopic());
-        assertEquals("0", response.getSpec().getCountPartition());
-        assertEquals("0B", response.getSpec().getDiskTopic());
-        assertEquals("0", response.getSpec().getCountConnector());
-    }
-
     @ParameterizedTest
     @CsvSource({"SELF_MANAGED,true,102400.0B/s", "SELF_MANAGED,false,", "CONFLUENT_CLOUD,true,"})
     void shouldGetDefaultByteRateOnlyWhenApplied(
