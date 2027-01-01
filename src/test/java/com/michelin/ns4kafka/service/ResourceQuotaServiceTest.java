@@ -26,6 +26,7 @@ import static com.michelin.ns4kafka.model.quota.ResourceQuota.ResourceQuotaSpecK
 import static com.michelin.ns4kafka.model.quota.ResourceQuota.ResourceQuotaSpecKey.USER_PRODUCER_BYTE_RATE;
 import static org.apache.kafka.common.config.TopicConfig.RETENTION_BYTES_CONFIG;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doNothing;
@@ -38,12 +39,16 @@ import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.model.connect.Connector;
 import com.michelin.ns4kafka.model.quota.ResourceQuota;
 import com.michelin.ns4kafka.model.quota.ResourceQuotaResponse;
+import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.ResourceQuotaRepository;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -61,6 +66,9 @@ class ResourceQuotaServiceTest {
 
     @Mock
     ConnectorService connectorService;
+
+    @Mock
+    List<ManagedClusterProperties> managedClusterProperties;
 
     @Test
     void shouldFindQuota() {
@@ -1254,6 +1262,63 @@ class ResourceQuotaServiceTest {
         assertEquals("19", response.getSpec().getCountPartition());
         assertEquals("2", response.getSpec().getCountConnector());
         assertEquals("50.782KiB", response.getSpec().getDiskTopic());
+    }
+
+    @Test
+    void shouldGetNullUsageWhenNotUsedAndNotLimited() {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("namespace")
+                        .cluster("local")
+                        .build())
+                .build();
+
+        when(topicService.findAllForNamespace(ns)).thenReturn(List.of());
+        when(connectorService.findAllForNamespace(ns)).thenReturn(List.of());
+
+        ResourceQuotaResponse response = resourceQuotaService.getUsedResourcesByQuotaByNamespace(ns, Optional.empty());
+
+        assertNull(response.getSpec().getCountTopic());
+        assertNull(response.getSpec().getCountPartition());
+        assertNull(response.getSpec().getDiskTopic());
+        assertNull(response.getSpec().getCountConnector());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SELF_MANAGED,true,102400.0B/s", "SELF_MANAGED,false,", "CONFLUENT_CLOUD,true,"})
+    void shouldGetDefaultByteRateOnlyWhenApplied(
+            ManagedClusterProperties.KafkaProvider provider, boolean manageUsers, String expectedDefault) {
+        Namespace ns = Namespace.builder()
+                .metadata(Resource.Metadata.builder()
+                        .name("namespace")
+                        .cluster("local")
+                        .build())
+                .build();
+
+        ResourceQuota resourceQuota = ResourceQuota.builder()
+                .metadata(Resource.Metadata.builder()
+                        .cluster("local")
+                        .name("test")
+                        .build())
+                .spec(Map.of(
+                        USER_PRODUCER_BYTE_RATE.toString(), "204800", USER_CONSUMER_BYTE_RATE.toString(), "409600"))
+                .build();
+
+        ManagedClusterProperties cluster = new ManagedClusterProperties("local", provider);
+        cluster.setManageUsers(manageUsers);
+
+        when(managedClusterProperties.stream()).thenAnswer(_ -> Stream.of(cluster));
+
+        ResourceQuotaResponse noQuota = resourceQuotaService.getUsedResourcesByQuotaByNamespace(ns, Optional.empty());
+
+        assertEquals(expectedDefault, noQuota.getSpec().getProducerByteRate());
+        assertEquals(expectedDefault, noQuota.getSpec().getConsumerByteRate());
+
+        ResourceQuotaResponse quota =
+                resourceQuotaService.getUsedResourcesByQuotaByNamespace(ns, Optional.of(resourceQuota));
+
+        assertEquals("204800B/s", quota.getSpec().getProducerByteRate());
+        assertEquals("409600B/s", quota.getSpec().getConsumerByteRate());
     }
 
     @Test
