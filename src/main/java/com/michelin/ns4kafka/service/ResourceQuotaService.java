@@ -40,6 +40,7 @@ import com.michelin.ns4kafka.model.Resource;
 import com.michelin.ns4kafka.model.Topic;
 import com.michelin.ns4kafka.model.quota.ResourceQuota;
 import com.michelin.ns4kafka.model.quota.ResourceQuotaResponse;
+import com.michelin.ns4kafka.property.ManagedClusterProperties;
 import com.michelin.ns4kafka.repository.ResourceQuotaRepository;
 import com.michelin.ns4kafka.service.executor.UserAsyncExecutor;
 import com.michelin.ns4kafka.util.BytesUtils;
@@ -62,6 +63,7 @@ public class ResourceQuotaService {
     private final TopicService topicService;
     private final ConnectorService connectorService;
     private final ResourceQuotaRepository resourceQuotaRepository;
+    private final List<ManagedClusterProperties> managedClusterProperties;
 
     /**
      * Constructor.
@@ -69,14 +71,17 @@ public class ResourceQuotaService {
      * @param topicService The topic service
      * @param connectorService The connector service
      * @param resourceQuotaRepository The resource quota repository
+     * @param managedClusterProperties The managed cluster properties
      */
     public ResourceQuotaService(
             TopicService topicService,
             ConnectorService connectorService,
-            ResourceQuotaRepository resourceQuotaRepository) {
+            ResourceQuotaRepository resourceQuotaRepository,
+            List<ManagedClusterProperties> managedClusterProperties) {
         this.topicService = topicService;
         this.connectorService = connectorService;
         this.resourceQuotaRepository = resourceQuotaRepository;
+        this.managedClusterProperties = managedClusterProperties;
     }
 
     /**
@@ -370,72 +375,52 @@ public class ResourceQuotaService {
             Namespace namespace, Optional<ResourceQuota> resourceQuota) {
         long currentCountTopic = getCurrentCountTopicsByNamespace(namespace);
         long currentCountPartition = getCurrentCountPartitionsByNamespace(namespace);
-        long currentDiskTopic = getCurrentDiskTopicsByNamespace(namespace);
+        String currentDiskTopic = BytesUtils.bytesToHumanReadable(getCurrentDiskTopicsByNamespace(namespace));
         long currentCountConnector = getCurrentCountConnectorsByNamespace(namespace);
 
-        return formatUsedResourceByQuotaResponse(
-                namespace,
-                currentCountTopic,
-                currentCountPartition,
-                currentDiskTopic,
-                currentCountConnector,
-                resourceQuota);
-    }
+        String countTopic = resourceQuota
+                .map(quota -> quota.getSpec().get(COUNT_TOPICS.getKey()))
+                .filter(StringUtils::hasText)
+                .map(limit -> QUOTA_RESPONSE_FORMAT.formatted(currentCountTopic, limit))
+                .orElse(NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountTopic));
 
-    /**
-     * Map given consumed resources and current quota to a response.
-     *
-     * @param namespace The namespace
-     * @param currentCountTopic The current number of topics
-     * @param currentCountPartition The current number of partitions
-     * @param currentDiskTopic The current number of disk space used by topics
-     * @param currentCountConnector The current number of connectors
-     * @param resourceQuota The quota to map
-     * @return A list of quotas as response format
-     */
-    public ResourceQuotaResponse formatUsedResourceByQuotaResponse(
-            Namespace namespace,
-            long currentCountTopic,
-            long currentCountPartition,
-            long currentDiskTopic,
-            long currentCountConnector,
-            Optional<ResourceQuota> resourceQuota) {
-        String countTopic = resourceQuota.isPresent()
-                        && StringUtils.hasText(resourceQuota.get().getSpec().get(COUNT_TOPICS.getKey()))
-                ? QUOTA_RESPONSE_FORMAT.formatted(
-                        currentCountTopic, resourceQuota.get().getSpec().get(COUNT_TOPICS.getKey()))
-                : NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountTopic);
+        String countPartition = resourceQuota
+                .map(quota -> quota.getSpec().get(COUNT_PARTITIONS.getKey()))
+                .filter(StringUtils::hasText)
+                .map(limit -> QUOTA_RESPONSE_FORMAT.formatted(currentCountPartition, limit))
+                .orElse(NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountPartition));
 
-        String countPartition = resourceQuota.isPresent()
-                        && StringUtils.hasText(resourceQuota.get().getSpec().get(COUNT_PARTITIONS.getKey()))
-                ? QUOTA_RESPONSE_FORMAT.formatted(
-                        currentCountPartition, resourceQuota.get().getSpec().get(COUNT_PARTITIONS.getKey()))
-                : NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountPartition);
+        String diskTopic = resourceQuota
+                .map(quota -> quota.getSpec().get(DISK_TOPICS.getKey()))
+                .filter(StringUtils::hasText)
+                .map(limit -> QUOTA_RESPONSE_FORMAT.formatted(currentDiskTopic, limit))
+                .orElse(NO_QUOTA_RESPONSE_FORMAT.formatted(currentDiskTopic));
 
-        String diskTopic = resourceQuota.isPresent()
-                        && StringUtils.hasText(resourceQuota.get().getSpec().get(DISK_TOPICS.getKey()))
-                ? QUOTA_RESPONSE_FORMAT.formatted(
-                        BytesUtils.bytesToHumanReadable(currentDiskTopic),
-                        resourceQuota.get().getSpec().get(DISK_TOPICS.getKey()))
-                : NO_QUOTA_RESPONSE_FORMAT.formatted(BytesUtils.bytesToHumanReadable(currentDiskTopic));
+        String countConnector = resourceQuota
+                .map(quota -> quota.getSpec().get(COUNT_CONNECTORS.getKey()))
+                .filter(StringUtils::hasText)
+                .map(limit -> QUOTA_RESPONSE_FORMAT.formatted(currentCountConnector, limit))
+                .orElse(NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountConnector));
 
-        String countConnector = resourceQuota.isPresent()
-                        && StringUtils.hasText(resourceQuota.get().getSpec().get(COUNT_CONNECTORS.getKey()))
-                ? QUOTA_RESPONSE_FORMAT.formatted(
-                        currentCountConnector, resourceQuota.get().getSpec().get(COUNT_CONNECTORS.getKey()))
-                : NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountConnector);
+        String defaultByteRate = managedClusterProperties.stream()
+                .filter(cluster -> namespace.getMetadata().getCluster().equals(cluster.getName()))
+                .filter(cluster -> cluster.isManageUsers()
+                        && cluster.getProvider() == ManagedClusterProperties.KafkaProvider.SELF_MANAGED)
+                .findFirst()
+                .map(_ -> USER_QUOTA_RESPONSE_FORMAT.formatted(UserAsyncExecutor.BYTE_RATE_DEFAULT_VALUE))
+                .orElse(null);
 
-        String consumerByteRate = resourceQuota.isPresent()
-                        && StringUtils.hasText(resourceQuota.get().getSpec().get(USER_CONSUMER_BYTE_RATE.getKey()))
-                ? USER_QUOTA_RESPONSE_FORMAT.formatted(
-                        resourceQuota.get().getSpec().get(USER_CONSUMER_BYTE_RATE.getKey()))
-                : USER_QUOTA_RESPONSE_FORMAT.formatted(UserAsyncExecutor.BYTE_RATE_DEFAULT_VALUE);
+        String consumerByteRate = resourceQuota
+                .map(quota -> quota.getSpec().get(USER_CONSUMER_BYTE_RATE.getKey()))
+                .filter(StringUtils::hasText)
+                .map(USER_QUOTA_RESPONSE_FORMAT::formatted)
+                .orElse(defaultByteRate);
 
-        String producerByteRate = resourceQuota.isPresent()
-                        && StringUtils.hasText(resourceQuota.get().getSpec().get(USER_PRODUCER_BYTE_RATE.getKey()))
-                ? USER_QUOTA_RESPONSE_FORMAT.formatted(
-                        resourceQuota.get().getSpec().get(USER_PRODUCER_BYTE_RATE.getKey()))
-                : USER_QUOTA_RESPONSE_FORMAT.formatted(UserAsyncExecutor.BYTE_RATE_DEFAULT_VALUE);
+        String producerByteRate = resourceQuota
+                .map(quota -> quota.getSpec().get(USER_PRODUCER_BYTE_RATE.getKey()))
+                .filter(StringUtils::hasText)
+                .map(USER_QUOTA_RESPONSE_FORMAT::formatted)
+                .orElse(defaultByteRate);
 
         return ResourceQuotaResponse.builder()
                 .metadata(resourceQuota
