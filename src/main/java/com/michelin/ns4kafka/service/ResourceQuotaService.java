@@ -375,33 +375,32 @@ public class ResourceQuotaService {
             Namespace namespace, Optional<ResourceQuota> resourceQuota) {
         long currentCountTopic = getCurrentCountTopicsByNamespace(namespace);
         long currentCountPartition = getCurrentCountPartitionsByNamespace(namespace);
-        long currentDiskTopicBytes = getCurrentDiskTopicsByNamespace(namespace);
-        String currentDiskTopic = BytesUtils.bytesToHumanReadable(currentDiskTopicBytes);
+        String currentDiskTopic = BytesUtils.bytesToHumanReadable(getCurrentDiskTopicsByNamespace(namespace));
         long currentCountConnector = getCurrentCountConnectorsByNamespace(namespace);
 
         String countTopic = resourceQuota
                 .map(quota -> quota.getSpec().get(COUNT_TOPICS.getKey()))
                 .filter(StringUtils::hasText)
                 .map(limit -> QUOTA_RESPONSE_FORMAT.formatted(currentCountTopic, limit))
-                .orElse(currentCountTopic == 0 ? null : NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountTopic));
+                .orElse(NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountTopic));
 
         String countPartition = resourceQuota
                 .map(quota -> quota.getSpec().get(COUNT_PARTITIONS.getKey()))
                 .filter(StringUtils::hasText)
                 .map(limit -> QUOTA_RESPONSE_FORMAT.formatted(currentCountPartition, limit))
-                .orElse(currentCountPartition == 0 ? null : NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountPartition));
+                .orElse(NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountPartition));
 
         String diskTopic = resourceQuota
                 .map(quota -> quota.getSpec().get(DISK_TOPICS.getKey()))
                 .filter(StringUtils::hasText)
                 .map(limit -> QUOTA_RESPONSE_FORMAT.formatted(currentDiskTopic, limit))
-                .orElse(currentDiskTopicBytes == 0 ? null : NO_QUOTA_RESPONSE_FORMAT.formatted(currentDiskTopic));
+                .orElse(NO_QUOTA_RESPONSE_FORMAT.formatted(currentDiskTopic));
 
         String countConnector = resourceQuota
                 .map(quota -> quota.getSpec().get(COUNT_CONNECTORS.getKey()))
                 .filter(StringUtils::hasText)
                 .map(limit -> QUOTA_RESPONSE_FORMAT.formatted(currentCountConnector, limit))
-                .orElse(currentCountConnector == 0 ? null : NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountConnector));
+                .orElse(NO_QUOTA_RESPONSE_FORMAT.formatted(currentCountConnector));
 
         String defaultByteRate = managedClusterProperties.stream()
                 .filter(cluster -> namespace.getMetadata().getCluster().equals(cluster.getName()))

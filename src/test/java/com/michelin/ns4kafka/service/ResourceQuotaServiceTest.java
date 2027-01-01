@@ -26,7 +26,6 @@ import static com.michelin.ns4kafka.model.quota.ResourceQuota.ResourceQuotaSpecK
 import static com.michelin.ns4kafka.model.quota.ResourceQuota.ResourceQuotaSpecKey.USER_PRODUCER_BYTE_RATE;
 import static org.apache.kafka.common.config.TopicConfig.RETENTION_BYTES_CONFIG;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doNothing;
@@ -1265,7 +1264,7 @@ class ResourceQuotaServiceTest {
     }
 
     @Test
-    void shouldGetNullUsageWhenNotUsedAndNotLimited() {
+    void shouldGetZeroUsageWhenNotUsedAndNotLimited() {
         Namespace ns = Namespace.builder()
                 .metadata(Resource.Metadata.builder()
                         .name("namespace")
@@ -1278,10 +1277,10 @@ class ResourceQuotaServiceTest {
 
         ResourceQuotaResponse response = resourceQuotaService.getUsedResourcesByQuotaByNamespace(ns, Optional.empty());
 
-        assertNull(response.getSpec().getCountTopic());
-        assertNull(response.getSpec().getCountPartition());
-        assertNull(response.getSpec().getDiskTopic());
-        assertNull(response.getSpec().getCountConnector());
+        assertEquals("0", response.getSpec().getCountTopic());
+        assertEquals("0", response.getSpec().getCountPartition());
+        assertEquals("0B", response.getSpec().getDiskTopic());
+        assertEquals("0", response.getSpec().getCountConnector());
     }
 
     @ParameterizedTest
